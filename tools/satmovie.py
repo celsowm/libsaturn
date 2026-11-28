@@ -27,6 +27,7 @@ from pathlib import Path
 
 MAGIC = b'SATMOV01'
 HEADER_BYTES = 2048
+MAX_PACKET_BYTES = 32 * 1024           # SAT_MOVIE_MAX_PACKET_BYTES in include/saturn/movie.h
 AUDIO_RATE, AUDIO_CHANNELS, AUDIO_BLOCK_FRAMES = 22050, 2, 1024
 AUDIO_LEAD_US = 600000              # a block travels this far ahead of the moment it starts to play
 DRIVE_BYTES_PER_SECOND = 150 * 2048 * 9 // 10   # a 2x drive at 150 sectors a second, less 10% for retries
@@ -172,6 +173,9 @@ def write_movie(path, size, frames, audio, frame_us):
         longest = max(longest, len(packet))
         packets += packet
         sizes.append(len(packet))
+    if longest > MAX_PACKET_BYTES:
+        raise SystemExit(f'a frame packet is {longest} bytes, over the player\'s {MAX_PACKET_BYTES} '
+                         '(SAT_MOVIE_MAX_PACKET_BYTES); raise --quality or lower the size')
     slack = drive_slack(sizes, frame_us)
     if slack < 0:
         raise SystemExit(f'the drive cannot keep up: {-slack / 1024:.0f} KiB short at 90% of 2x; lower --quality or the size')

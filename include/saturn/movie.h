@@ -65,7 +65,9 @@ sat_result_t sat_movie_decode_frame(sat_movie_decoder_t* decoder, const void* fr
  * for. The clock starts a few fields after the sound does (the SCSP's start-up delay, measured on Ymir). */
 
 #define SAT_MOVIE_RING_SECTORS 64u
-#define SAT_MOVIE_MAX_PACKET_BYTES (24u * 1024u)
+/* The largest frame packet (picture, sound and header) a play accepts; satmovie.py refuses to write a longer one.
+ * Cinepak's key frames of a dark 240x168 scene reach about 27 KiB. */
+#define SAT_MOVIE_MAX_PACKET_BYTES (32u * 1024u)
 #define SAT_MOVIE_AUDIO_RING_FRAMES 16384u
 #define SAT_MOVIE_PICTURE_STRIDE 512u
 #define SAT_MOVIE_PICTURE_ROWS 256u
