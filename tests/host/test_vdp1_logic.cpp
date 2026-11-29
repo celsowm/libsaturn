@@ -382,6 +382,14 @@ TEST(frame_on_submit_swaps_only_finished_lists) {
     ASSERT_TRUE(vdp1_swap_done(7u, 7u, false));
     ASSERT_TRUE(vdp1_swap_done(7u, 8u, true));
     ASSERT_TRUE(vdp1_swap_done(0xFFFFFFFFu, 0u, true));
+    /* Pacing: the first request is free; then min_fields VBlank-INs apart,
+     * across the counter wrap; 1 is the unpaced default. */
+    ASSERT_TRUE(vdp1_swap_interval_met(0u, 0u, 2u, false));
+    ASSERT_FALSE(vdp1_swap_interval_met(10u, 11u, 2u, true));
+    ASSERT_TRUE(vdp1_swap_interval_met(10u, 12u, 2u, true));
+    ASSERT_TRUE(vdp1_swap_interval_met(10u, 11u, 1u, true));
+    ASSERT_FALSE(vdp1_swap_interval_met(0xFFFFFFFFu, 0u, 2u, true));
+    ASSERT_TRUE(vdp1_swap_interval_met(0xFFFFFFFFu, 1u, 2u, true));
 }
 
 int main() {

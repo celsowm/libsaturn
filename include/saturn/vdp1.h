@@ -267,6 +267,37 @@ uint32_t sat_vdp1_list_serial(void);
 typedef void (*sat_vdp1_swap_handler_t)(uint32_t serial, void* user);
 sat_result_t sat_vdp1_set_swap_handler(sat_vdp1_swap_handler_t handler, void* user);
 
+/* SAT_VDP1_FRAME_ON_SUBMIT pacing: ask for a list's swap no sooner than
+ * `fields` VBlanks (1..4, default 1) after the previous one was asked for, so
+ * a program that can run faster than its target shows every picture for the
+ * same time: 2 gives a steady 30 Hz on NTSC instead of a mix of one- and
+ * two-field pictures. Fields held only by this interval are not late_swaps.
+ * Unlike a sat_wait_vblank at the top of the loop, the CPU is not held: it
+ * builds the next list while the VDP1 draws and the swap waits. Reset to 1
+ * by sat_init. SAT_ERR_INVALID_ARG outside 1..4. */
+sat_result_t sat_vdp1_set_min_swap_fields(uint8_t fields);
+uint8_t sat_vdp1_min_swap_fields(void);
+
+/* SAT_VDP1_FRAME_ON_SUBMIT: with enable 1 the library replays
+ * sat_vdp2_layers_commit() itself in the VBlank in which each list's swap is
+ * asked for (before the swap handler), so VDP2 scroll, window and priority
+ * state appears with that list's sprites without the CPU waiting for the
+ * swap. The program can then skip sat_wait_vblank and overlap its next frame
+ * with the VDP1's drawing. Contract: the replay uses the VDP2 state as it is
+ * at that VBlank, so a list's VDP2 changes must wait until the PREVIOUS
+ * list's swap has been asked for: build the commands, call
+ * sat_vdp1_wait_swap_requested(), set the VDP2 layer state, then
+ * sat_end_frame (which would wait for that swap anyway, so this costs
+ * nothing extra). Off by default and after sat_init; 0 or 1, else
+ * SAT_ERR_INVALID_ARG. */
+sat_result_t sat_vdp1_set_swap_commits_vdp2(uint8_t enable);
+
+/* SAT_VDP1_FRAME_ON_SUBMIT: returns once the last submitted list's swap has
+ * been asked for (at once if none is outstanding, or in AUTO mode). Unlike
+ * sat_wait_vblank it never waits for a further VBlank. Bounded like the other
+ * VDP1 waits. */
+sat_result_t sat_vdp1_wait_swap_requested(void);
+
 /* Transaction on the current frame's STAGED WORK-RAM command list only.
  * Capture before a group of scene draws; on any error, rollback discards
  * every command and Gouraud table appended since the checkpoint, while

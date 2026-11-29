@@ -33,6 +33,7 @@ uint32_t root_word() {
 void protocol_tests();
 void auto_tests();
 void heavy_tests();
+void pacing_tests();
 void limit_tests();
 void interlace_tests();
 void compositor_tests();
@@ -110,6 +111,7 @@ int main() {
     protocol_tests();
     auto_tests();
     heavy_tests();
+    pacing_tests();
     limit_tests();
     interlace_tests();
     compositor_tests();
@@ -163,6 +165,10 @@ struct Model {
     int violations;
     int started, ended;
     int forced_copr;
+    uint32_t vblanks;            /* VBlank-INs so far */
+    int swaps;                   /* manual framebuffer changes asked for */
+    uint32_t last_swap_vblank;
+    uint32_t min_swap_gap;       /* fewest VBlank-INs between two swaps */
 
     void reset(int latency_polls, int duration_polls) {
         std::memset(const_cast<uint8_t*>(g_regs), 0, sizeof g_regs);
@@ -181,6 +187,10 @@ struct Model {
         violations = 0;
         started = ended = 0;
         forced_copr = -1;
+        vblanks = 0u;
+        swaps = 0;
+        last_swap_vblank = 0u;
+        min_swap_gap = 0xFFFFFFFFu;
     }
     void violate(const char* what) {
         ++violations;
@@ -215,6 +225,7 @@ void Model::step() {
     if (vblank && !g_display_vblank) {
         g_display_vblank = true;
         g_display_odd = !g_display_odd;
+        ++vblanks;
         in_irq = true;
         vd::on_vblank_in();
         in_irq = false;
@@ -235,6 +246,9 @@ void Model::step() {
         reg(0x02u) = 0u;
         reg(0x10u) = static_cast<uint16_t>((reg(0x10u) & 0x0002u) >> 1u);   /* CEF moves to BEF and clears (4.6) */
         if (state != Idle) violate("swap requested before the list ended");
+        if (swaps > 0 && vblanks - last_swap_vblank < min_swap_gap) min_swap_gap = vblanks - last_swap_vblank;
+        last_swap_vblank = vblanks;
+        ++swaps;
     }
     /* PTMR = 1 plots now; written while a list runs it restarts that list (VDP1 manual 4.6). */
     if (reg(0x04u) == 1u) {
@@ -305,7 +319,18 @@ void compositor_tests() {
 
 }  // namespace
 
+namespace {
+int g_layer_commits = 0;
+int g_layer_commits_outside_vblank = 0;
+}
+
 namespace saturn::hal::vdp2 {
+/* commit_layers() as the swap request reaches it: counted, and it must run in
+ * the VBlank whose end shows the new picture. */
+void commit_layers() {
+    ++g_layer_commits;
+    if (!g_display_vblank) ++g_layer_commits_outside_vblank;
+}
 /* Reading TVSTAT takes time like any other register read. */
 uint16_t read_tvstat() {
     poll();
@@ -555,6 +580,47 @@ void heavy_tests() {
     }
     cpu_work(4000u);
     assert(vd::frames_dropped() == dropped && g_model.violations == 0 && g_model.started == 40 && g_model.ended == 40);
+}
+
+/* 11b. ON_SUBMIT pacing and VDP2 commit at the swap. Short lists submitted
+ * back to back would swap at every field; with a minimum of two fields they
+ * swap exactly every other VBlank, the held fields are not late, and with
+ * swap_commits_vdp2 the layer commit runs once per swap inside that VBlank. */
+void pacing_tests() {
+    uint32_t unpaced_late = 0u;
+    for (int paced = 0; paced < 2; ++paced) {
+        begin_scenario(2, 20);
+        if (paced) {
+            vd::set_min_swap_fields(2u);
+            vd::set_swap_commits_vdp2(true);
+        }
+        assert(vd::min_swap_fields() == (paced ? 2u : 1u));
+        const uint32_t late = vd::late_swaps();
+        g_layer_commits = g_layer_commits_outside_vblank = 0;
+        vd::PolygonRequest polygon{};
+        polygon.color = 0x8003u;
+        for (int f = 0; f < 12; ++f) {
+            vd::begin_frame(64u);
+            assert(vd::push_polygon(polygon) == SAT_OK);
+            vd::submit();
+            vd::wait_swap_requested();
+        }
+        cpu_work(4000u);
+        assert(g_model.violations == 0 && g_model.swaps >= 11);
+        if (paced) {
+            assert(g_model.min_swap_gap == 2u);
+            /* Only fields held by the interval were added: no extra late ones. */
+            assert(vd::late_swaps() - late == unpaced_late);
+            assert(g_layer_commits == g_model.swaps && g_layer_commits_outside_vblank == 0);
+        } else {
+            assert(g_model.min_swap_gap == 1u);
+            assert(g_layer_commits == 0);
+            unpaced_late = vd::late_swaps() - late;
+        }
+    }
+    begin_scenario(2, 20);    /* init() resets the pacing */
+    assert(vd::min_swap_fields() == 1u);
+    vd::set_register_window(nullptr, nullptr);
 }
 
 /* 12. The exact limit. A bank holds 2048 entries: at most 2047 draws, and the END submit writes after them is the

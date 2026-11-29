@@ -154,6 +154,16 @@ void set_swap_handler(void (*handler)(uint32_t, void*), void* user) {
     g_test_swap_user = user;
 }
 uint32_t list_serial() { return 42u; }
+uint8_t g_test_min_swap_fields = 1u;
+bool g_test_swap_commits_vdp2 = false;
+int g_test_wait_swap_requested = 0;
+void set_min_swap_fields(uint8_t fields) { g_test_min_swap_fields = fields; }
+uint8_t min_swap_fields() { return g_test_min_swap_fields; }
+void set_swap_commits_vdp2(bool enable) { g_test_swap_commits_vdp2 = enable; }
+void wait_swap_requested() { ++g_test_wait_swap_requested; }
+/* Address bookkeeping the VRAM queries reach; this test never maps VRAM. */
+volatile void* texture_region_address(uint32_t, uint32_t) { return nullptr; }
+uint32_t texture_arena_free_bytes() { return 0u; }
 uint32_t draw_waits() { return 5u; }
 uint32_t draw_timeouts() { return 1u; }
 
@@ -373,6 +383,26 @@ static void swap_handler_reaches_hal() {
     ASSERT_EQ(saturn::hal::vdp1::g_test_swap_handler, nullptr);
 }
 
+static void swap_pacing_and_vdp2_commit_reach_hal() {
+    make_initialized();
+    using namespace saturn::hal::vdp1;
+    ASSERT_EQ(sat_vdp1_set_min_swap_fields(0u), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(sat_vdp1_set_min_swap_fields(5u), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(sat_vdp1_min_swap_fields(), 1u);
+    ASSERT_EQ(sat_vdp1_set_min_swap_fields(2u), SAT_OK);
+    ASSERT_EQ(sat_vdp1_min_swap_fields(), 2u);
+    ASSERT_EQ(sat_vdp1_set_swap_commits_vdp2(2u), SAT_ERR_INVALID_ARG);
+    ASSERT_TRUE(!g_test_swap_commits_vdp2);
+    ASSERT_EQ(sat_vdp1_set_swap_commits_vdp2(1u), SAT_OK);
+    ASSERT_TRUE(g_test_swap_commits_vdp2);
+    ASSERT_EQ(sat_vdp1_set_swap_commits_vdp2(0u), SAT_OK);
+    ASSERT_TRUE(!g_test_swap_commits_vdp2);
+    const int waits = g_test_wait_swap_requested;
+    ASSERT_EQ(sat_vdp1_wait_swap_requested(), SAT_OK);
+    ASSERT_EQ(g_test_wait_swap_requested, waits + 1);
+    ASSERT_EQ(sat_vdp1_set_min_swap_fields(1u), SAT_OK);
+}
+
 /* sat_vdp1_set_user_clip cuts the box to the screen, refuses one wholly off
  * it, and makes render2d send its own clip again; the sprite flag reaches the
  * HAL as the inside-clip request. */
@@ -442,6 +472,7 @@ int main() {
     overlay_budget_api_routes_into_hal();
     frame_stats_report_hal_counters();
     swap_handler_reaches_hal();
+    swap_pacing_and_vdp2_commit_reach_hal();
     lut4_upload_records_table_and_format();
     combined_upload_calls_palette_once_and_texture_once();
     pixels_only_skips_palette_upload();

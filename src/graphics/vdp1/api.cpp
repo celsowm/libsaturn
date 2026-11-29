@@ -220,6 +220,30 @@ extern "C" sat_result_t sat_vdp1_set_swap_handler(sat_vdp1_swap_handler_t handle
     return SAT_OK;
 }
 
+extern "C" sat_result_t sat_vdp1_set_min_swap_fields(uint8_t fields) {
+    SAT_TRY(saturn::core::require_initialized());
+    if (fields < 1u || fields > 4u) return SAT_ERR_INVALID_ARG;
+    saturn::hal::vdp1::set_min_swap_fields(fields);
+    return SAT_OK;
+}
+
+extern "C" uint8_t sat_vdp1_min_swap_fields(void) {
+    return saturn::hal::vdp1::min_swap_fields();
+}
+
+extern "C" sat_result_t sat_vdp1_set_swap_commits_vdp2(uint8_t enable) {
+    SAT_TRY(saturn::core::require_initialized());
+    if (enable > 1u) return SAT_ERR_INVALID_ARG;
+    saturn::hal::vdp1::set_swap_commits_vdp2(enable != 0u);
+    return SAT_OK;
+}
+
+extern "C" sat_result_t sat_vdp1_wait_swap_requested(void) {
+    SAT_TRY(saturn::core::require_initialized());
+    saturn::hal::vdp1::wait_swap_requested();
+    return SAT_OK;
+}
+
 extern "C" sat_result_t sat_vdp1_command_checkpoint(
     sat_vdp1_command_checkpoint_t* out) {
     SAT_TRY(saturn::core::require_initialized());

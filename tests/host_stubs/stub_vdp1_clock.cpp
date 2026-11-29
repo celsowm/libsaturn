@@ -12,4 +12,5 @@ uint32_t frame_counter() { return 0u; }
 
 namespace saturn::hal::vdp2 {
 uint16_t read_tvstat() { return 0u; }
+void commit_layers() {}
 }

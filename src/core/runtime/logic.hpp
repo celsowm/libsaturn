@@ -365,6 +365,15 @@ inline bool vdp1_swap_may_request(bool list_ended, bool in_vblank) {
     return list_ended && in_vblank;
 }
 
+/* ON_SUBMIT pacing: a swap may be asked for at VBlank-IN number `vblank_ins`
+ * only once `min_fields` VBlank-INs have passed since the previous request at
+ * `last_request` (wrap-safe). The first request after entering the mode
+ * (`have_last` false) is never held. min_fields 1 is the unpaced default. */
+inline bool vdp1_swap_interval_met(uint32_t last_request, uint32_t vblank_ins,
+                                   uint8_t min_fields, bool have_last) {
+    return !have_last || static_cast<uint32_t>(vblank_ins - last_request) >= min_fields;
+}
+
 /* A swap requested during VBlank number `requested_at` (counted at each
  * VBlank-IN) has happened once that VBlank is over: a later VBlank-IN was
  * counted, or the display is out of the blanking again. */

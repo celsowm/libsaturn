@@ -200,6 +200,9 @@ uint32_t late_swaps();
 /* ON_SUBMIT: called in the VBlank in which the swap of list `serial` (the
  * list_serial() its submit left) is asked for. NULL removes it. */
 void set_swap_handler(void (*handler)(uint32_t serial, void* user), void* user);
+void set_min_swap_fields(uint8_t fields);
+uint8_t min_swap_fields();
+void set_swap_commits_vdp2(bool enable);
 /* Lists submitted since init. */
 uint32_t list_serial();
 /* ON_SUBMIT: called by sat_wait_vblank after VBlank-IN; returns once the

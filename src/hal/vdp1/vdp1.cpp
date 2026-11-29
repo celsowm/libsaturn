@@ -140,6 +140,11 @@ volatile uint32_t g_late_swaps = 0u;
 /* Lists submitted, and the handler told when one's swap is asked for. */
 volatile uint32_t g_list_serial = 0u;
 void (*volatile g_swap_handler)(uint32_t, void*) = nullptr;
+/* Pacing (set_min_swap_fields) and the optional VDP2 commit at each swap. */
+volatile uint8_t g_min_swap_fields = 1u;
+volatile uint32_t g_last_request_vblank = 0u;
+volatile bool g_have_last_request = false;
+volatile bool g_swap_commits_vdp2 = false;
 void* volatile g_swap_user = nullptr;
 /* Address bookkeeping for texture VRAM; see texture_arena.hpp. Constant
  * initialised, so it needs no static constructor. init() resets it. */
@@ -276,6 +281,9 @@ void init(uint16_t width, uint16_t height, uint16_t /* clear_color */) {
     g_hold_pending_swap = false;
     g_hold_next_swap = false;
     g_manual_mode = false;
+    g_min_swap_fields = 1u;
+    g_have_last_request = false;
+    g_swap_commits_vdp2 = false;
     g_erase_on = true;
     g_erase_word = 0x0000u;
     // Transparent erase. In the 16bpp framebuffer bit15 = 1 is the RGB code,
@@ -459,6 +467,7 @@ void begin_frame(uint16_t capacity) {
                 g_on_submit = true;
                 g_swap_state = kSwapIdle;
                 g_manual_mode = false;
+                g_have_last_request = false;
             }
         } else {
             g_on_submit = false;
@@ -1197,13 +1206,24 @@ bool in_vblank() {
 void request_swap() {
     FBCR = saturn::core::kVdp1FbcrManualChange;
     g_swap_vblank = g_vblank_ins;
+    g_last_request_vblank = g_vblank_ins;
+    g_have_last_request = true;
     g_swap_state = kSwapRequested;
+    /* Register writes only (no DMA, no waits): safe in the VBlank-IN handler.
+     * The VDP2 latches them at the end of this VBlank, with the new picture. */
+    if (g_swap_commits_vdp2) vdp2::commit_layers();
     void (*const handler)(uint32_t, void*) = g_swap_handler;
     if (handler != nullptr) handler(g_list_serial, g_swap_user);
 }
 
+bool swap_interval_met() {
+    return saturn::core::vdp1_swap_interval_met(
+        g_last_request_vblank, g_vblank_ins, g_min_swap_fields, g_have_last_request);
+}
+
 void service_swap() {
     if (g_swap_state != kSwapPending || g_hold_pending_swap) return;
+    if (!swap_interval_met()) return;
     if (!saturn::core::vdp1_swap_may_request(draw_end_seen(), in_vblank())) return;
     request_swap();
 }
@@ -1325,8 +1345,10 @@ void on_vblank_in() {
     }
     g_vblank_ins = g_vblank_ins + 1u;
     if (g_swap_state == kSwapPending) {
+        /* A field held only by the pacing interval is on time, not late. */
+        const bool due = swap_interval_met();
         service_swap();
-        if (g_swap_state == kSwapPending) g_late_swaps = g_late_swaps + 1u;
+        if (due && g_swap_state == kSwapPending) g_late_swaps = g_late_swaps + 1u;
     }
 }
 
@@ -1340,6 +1362,10 @@ void set_swap_handler(void (*handler)(uint32_t, void*), void* user) {
 
 uint32_t list_serial() { return g_list_serial; }
 
+void set_min_swap_fields(uint8_t fields) { g_min_swap_fields = fields; }
+uint8_t min_swap_fields() { return g_min_swap_fields; }
+void set_swap_commits_vdp2(bool enable) { g_swap_commits_vdp2 = enable; }
+
 /* ON_SUBMIT, right after the VBlank-IN wait: returns in the VBlank whose end
  * shows the last list, so VDP2 state written next appears with it. A list
  * still drawing at VBlank-IN gets its swap asked for here if it ends before
@@ -1347,7 +1373,7 @@ uint32_t list_serial() { return g_list_serial; }
  * poll with interrupts stopped). Bounded like the other VDP1 waits. */
 void wait_swap_requested() {
     if (!g_on_submit || g_hold_pending_swap) return;
-    for (uint32_t n = 0u; n < 4u && g_swap_state == kSwapPending; ++n) {
+    for (uint32_t n = 0u; n < 4u + g_min_swap_fields && g_swap_state == kSwapPending; ++n) {
         (void)spin_until([] {
             service_swap();
             return g_swap_state != kSwapPending || !in_vblank();
