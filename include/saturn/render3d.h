@@ -61,6 +61,18 @@ sat_result_t sat_clip_quad_near(
  * retains shape/winding but does NOT interpolate texture UVs: never use
  * its triangles with a patterned/photographic sprite.
  * The full-visible fast path preserves all original quad corners. */
+/* How far off-screen a TEXTURED face's projected corner may lie and still go
+ * to the VDP1 whole, in half-viewports (default 6, capped by the VDP1 command
+ * range). Past it, the face takes the CPU subdivision/solid fallback. The
+ * VDP1 spends fill time on the clipped-away part of a stretched sprite, so a
+ * scene with large textured faces close to a low camera (terrain under the
+ * player) can draw faster with a smaller value such as 2, trading VDP1 fill
+ * for some CPU fallback work; measure both. Valid 1..6, else
+ * SAT_ERR_INVALID_ARG and the setting is unchanged. Set it between frames,
+ * not while a scene is being submitted. */
+sat_result_t sat_render3d_set_offscreen_scale(uint8_t half_viewports);
+uint8_t sat_render3d_offscreen_scale(void);
+
 sat_result_t sat_clip_quad_screen(
     const sat_quad2_t* quad,
     uint16_t width,uint16_t height,

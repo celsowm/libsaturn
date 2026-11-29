@@ -958,3 +958,15 @@ extern "C" sat_result_t sat_draw_indexed_solid_mesh3(
     }
     return SAT_OK;
 }
+
+extern "C" sat_result_t sat_render3d_set_offscreen_scale(uint8_t half_viewports) {
+    if(half_viewports<1u ||
+       half_viewports>saturn::core::render3d::kOffscreenViewportScale)
+        return SAT_ERR_INVALID_ARG;
+    saturn::core::render3d::g_offscreen_viewport_scale=half_viewports;
+    return SAT_OK;
+}
+
+extern "C" uint8_t sat_render3d_offscreen_scale(void) {
+    return static_cast<uint8_t>(saturn::core::render3d::g_offscreen_viewport_scale);
+}

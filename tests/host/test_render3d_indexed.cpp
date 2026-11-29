@@ -1002,6 +1002,38 @@ static void configured_screen_reuses_side_clip_transforms() {
     EQ(g_project_calls,1);
     saturn::core::g_state=saturn::core::RuntimeState{};
 }
+static void offscreen_scale_is_configurable_and_validated() {
+    EQ(sat_render3d_offscreen_scale(),6u);
+    EQ(sat_render3d_set_offscreen_scale(0u),SAT_ERR_INVALID_ARG);
+    EQ(sat_render3d_set_offscreen_scale(7u),SAT_ERR_INVALID_ARG);
+    EQ(sat_render3d_offscreen_scale(),6u);
+
+    /* A corner 2.5 viewports out: drawn whole under the default 6 ... */
+    sat_quad3_t q=quad(3,12);
+    sat_indexed_solid_render3d_t p=render();
+    q.v[1].x=FX(400);
+    reset();
+    uint8_t emitted=99u;
+    EQ(sat_draw_indexed_textured_quad3(&q,&p,&g_texture[1],&emitted),SAT_OK);
+    EQ(emitted,1u);
+
+    /* ... but handed to the caller's fallback once the bound is 2, while a
+     * corner just past the edge still goes to the VDP1. */
+    EQ(sat_render3d_set_offscreen_scale(2u),SAT_OK);
+    EQ(sat_render3d_offscreen_scale(),2u);
+    reset();
+    emitted=99u;
+    EQ(sat_draw_indexed_textured_quad3(&q,&p,&g_texture[1],&emitted),SAT_OK);
+    EQ(emitted,0u);
+    EQ(g_opaque,0);
+    q.v[1].x=FX(161);
+    reset();
+    emitted=99u;
+    EQ(sat_draw_indexed_textured_quad3(&q,&p,&g_texture[1],&emitted),SAT_OK);
+    EQ(emitted,1u);
+    EQ(sat_render3d_set_offscreen_scale(6u),SAT_OK);
+}
+
 int main() {
     wide_face_is_cut_to_a_box_before_projection();
     configured_screen_reuses_side_clip_transforms();
@@ -1033,7 +1065,8 @@ int main() {
     indexed_box_owns_visibility_winding_and_material_selection();
     indexed_box_rejects_bad_geometry_before_emitting();
     indexed_box_propagates_capacity_without_attempting_other_faces();
-    puts("test_render3d_indexed: 28 tests passed");
+    offscreen_scale_is_configurable_and_validated();
+    puts("test_render3d_indexed: 29 tests passed");
     return 0;
 }
 

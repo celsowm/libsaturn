@@ -41,10 +41,15 @@ constexpr int32_t kCoordLimit = 2047;
  * accept a box this many times the viewport, capped by the command range. */
 constexpr int32_t kOffscreenViewportScale = 6;
 constexpr int32_t kVdp1CommandMax = 1023;
+/* The scale in use (sat_render3d_set_offscreen_scale). That trade is scene
+ * dependent: a camera low over big textured ground pays VDP1 fill time for
+ * the off-screen part of every near face, which the default 6 can make longer
+ * than the CPU fallback it avoids. One process-wide value, like the VDP1. */
+inline int32_t g_offscreen_viewport_scale = kOffscreenViewportScale;
 
 inline int32_t offscreen_bound(uint16_t extent) {
     const int32_t half = static_cast<int32_t>(extent) / 2;
-    const int32_t bound = half * kOffscreenViewportScale;
+    const int32_t bound = half * g_offscreen_viewport_scale;
     const int32_t range = kVdp1CommandMax - half;
     return bound > range ? range : bound;
 }
