@@ -80,6 +80,18 @@ bool ready() {
     return g_initialized;
 }
 
+/* A cartridge can replace the BIOS backup library with its own code (the SAROO does: BUP_Init then points
+ * into the A-bus CS0 area). That code runs from the cartridge, so the A-bus must use the timing the
+ * cartridge set at boot. On a SAROO it is lost before a program reaches here (seen on a console: every
+ * first 16-bit read of a run returns the previous read's data, and BUP_Init runs garbage). These values are
+ * the SAROO V0.9 firmware's own (Firm_Saturn/crt0.S: ASR0 0x38803880, AREF 0x13). */
+void restore_cartridge_timing(uint32_t init_address) {
+    const uint32_t area = init_address & 0x1FFFFFFFu;
+    if (area < 0x02000000u || area >= 0x04000000u) return;
+    *reinterpret_cast<volatile uint32_t*>(static_cast<uintptr_t>(0x25FE00B0u)) = 0x38803880u;
+    *reinterpret_cast<volatile uint32_t*>(static_cast<uintptr_t>(0x25FE00B8u)) = 0x13u;
+}
+
 }  // namespace
 
 namespace {
@@ -90,6 +102,7 @@ Result start(volatile uint32_t* library, uint32_t* work) {
     using Fn = void (*)(volatile uint32_t*, uint32_t*, Config*);
     Fn fn = init_entry<Fn>();
     if (fn == nullptr) return Result::TransportError;
+    restore_cartridge_timing(read_long(kBupInitPointer));
 
     ResetGuard guard;
     if (!guard.active()) return Result::TransportError;

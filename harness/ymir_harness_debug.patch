@@ -99,10 +99,10 @@ index 64cbc8f4..58c8f14d 100644
  
  private:
 diff --git a/libs/ymir-core/include/ymir/hw/vdp/vdp.hpp b/libs/ymir-core/include/ymir/hw/vdp/vdp.hpp
-index f1cf38a2..7e3a04a8 100644
+index 2a1d3dec..cd85ac69 100644
 --- a/libs/ymir-core/include/ymir/hw/vdp/vdp.hpp
 +++ b/libs/ymir-core/include/ymir/hw/vdp/vdp.hpp
-@@ -41,6 +41,21 @@ public:
+@@ -45,6 +45,21 @@ public:
      VDP(core::Scheduler &scheduler, core::Configuration &config);
      ~VDP();
  
@@ -124,7 +124,7 @@ index f1cf38a2..7e3a04a8 100644
      void Reset(bool hard);
  
      void MapCallbacks(CBHBlankStateChange cbHBlankStateChange, CBVBlankStateChange cbVBlankStateChange,
-@@ -443,6 +458,10 @@ private:
+@@ -489,6 +504,10 @@ private:
      uint64 m_VDP1TimingPenaltyCycles; // accumulated cycle penalty
      bool m_stallVDP1OnVRAMWrites = false;
      bool m_skipEmptyVDP1Table = false; // skip processing empty tables (first 0x400 bytes in VDP1 VRAM == 0x00)
@@ -136,7 +136,7 @@ index f1cf38a2..7e3a04a8 100644
  
      void VDP1SwapFramebuffer();
 diff --git a/libs/ymir-core/include/ymir/sys/saturn.hpp b/libs/ymir-core/include/ymir/sys/saturn.hpp
-index f413ed23..d70c96b2 100644
+index 14e526a0..5f1058da 100644
 --- a/libs/ymir-core/include/ymir/sys/saturn.hpp
 +++ b/libs/ymir-core/include/ymir/sys/saturn.hpp
 @@ -235,6 +235,10 @@ struct Saturn {
@@ -151,7 +151,7 @@ index f413ed23..d70c96b2 100644
      void DetachAllTracers() {
          masterSH2.UseTracer(nullptr);
 diff --git a/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp b/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
-index 9746b438..4ff8285e 100644
+index 6c336f30..17fdc2b8 100644
 --- a/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
 +++ b/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
 @@ -458,7 +458,13 @@ FLATTEN uint64 SH2::Advance(uint64 cycles, uint64 spilloverCycles) {
@@ -167,9 +167,9 @@ index 9746b438..4ff8285e 100644
 +            if (m_tracer) m_tracer->ExecutionStepCompleted(stepPC, stepCycles, stepInstruction);
 +        }
  
-         // If PC is not in any of these places, something went horribly wrong
- 
-@@ -508,7 +514,12 @@ FLATTEN uint64 SH2::Step() {
+         // Check for breakpoints and watchpoints and validate PC in debug tracing mode
+         if constexpr (debug) {
+@@ -521,7 +527,12 @@ FLATTEN uint64 SH2::Step() {
      m_cyclesExecuted = 0; // so that AdvanceWDT/FRT sync to the scheduler time
      AdvanceWDT<false>();
      AdvanceFRT<false>();
@@ -182,7 +182,7 @@ index 9746b438..4ff8285e 100644
      AdvanceDMA<debug, emulateCache>(m_cyclesExecuted);
      return m_cyclesExecuted;
  }
-@@ -643,6 +654,9 @@ T SH2::MemRead(uint32 address) {
+@@ -656,6 +667,9 @@ T SH2::MemRead(uint32 address) {
                                      sizeof(T) * 8, address);
              // TODO: raise CPU address error due to misaligned access
              // - might have to store data in a class member instead of returning
@@ -192,7 +192,7 @@ index 9746b438..4ff8285e 100644
          }
          address &= kAddressMask;
      }
-@@ -766,9 +780,15 @@ void SH2::MemWrite(uint32 address, T value) {
+@@ -779,9 +793,15 @@ void SH2::MemWrite(uint32 address, T value) {
              devlog::trace<grp::mem>(m_logPrefix, "[PC = {:08X}] WARNING: misaligned {}-bit write to {:08X} = {:X}", PC,
                                      sizeof(T) * 8, address, value);
              // TODO: address error (misaligned access)
@@ -209,7 +209,7 @@ index 9746b438..4ff8285e 100644
      switch (partition) {
      case 0b000: // cache
 diff --git a/libs/ymir-core/src/ymir/hw/vdp/vdp.cpp b/libs/ymir-core/src/ymir/hw/vdp/vdp.cpp
-index 2369c61b..aef040c0 100644
+index ddfa7d49..59628558 100644
 --- a/libs/ymir-core/src/ymir/hw/vdp/vdp.cpp
 +++ b/libs/ymir-core/src/ymir/hw/vdp/vdp.cpp
 @@ -41,6 +41,9 @@ VDP::VDP(core::Scheduler &scheduler, core::Configuration &config)
@@ -222,7 +222,7 @@ index 2369c61b..aef040c0 100644
      m_HRes = vdp::kDefaultResH;
      m_VRes = vdp::kDefaultResV;
      m_exclusiveMonitor = false;
-@@ -336,6 +339,7 @@ FORCE_INLINE T VDP::VDP1ReadVRAM(uint32 address) const {
+@@ -338,6 +341,7 @@ FORCE_INLINE T VDP::VDP1ReadVRAM(uint32 address) const {
  
  template <mem_primitive_16 T>
  FORCE_INLINE void VDP::VDP1WriteVRAM(uint32 address, T value) {
@@ -230,7 +230,7 @@ index 2369c61b..aef040c0 100644
      m_state.mem1.WriteVRAM<T>(address, value,
                                [&](uint32 address, T value) { m_renderer->VDP1WriteVRAM(address, value); });
      if (m_stallVDP1OnVRAMWrites && m_VDP1CtlState.drawing) {
-@@ -417,6 +421,7 @@ FORCE_INLINE T VDP::VDP2ReadVRAM(uint32 address) const {
+@@ -419,6 +423,7 @@ FORCE_INLINE T VDP::VDP2ReadVRAM(uint32 address) const {
  
  template <mem_primitive_16 T>
  FORCE_INLINE void VDP::VDP2WriteVRAM(uint32 address, T value) {
@@ -238,7 +238,7 @@ index 2369c61b..aef040c0 100644
      m_state.mem2.WriteVRAM<T>(address, value,
                                [&](uint32 address, T value) { m_renderer->VDP2WriteVRAM(address, value); });
  }
-@@ -432,6 +437,7 @@ FORCE_INLINE T VDP::VDP2ReadCRAM(uint32 address) const {
+@@ -434,6 +439,7 @@ FORCE_INLINE T VDP::VDP2ReadCRAM(uint32 address) const {
  
  template <mem_primitive_16 T, bool poke>
  FORCE_INLINE void VDP::VDP2WriteCRAM(uint32 address, T value) {
@@ -246,13 +246,13 @@ index 2369c61b..aef040c0 100644
      m_state.mem2.WriteCRAM<T>(address, value, [&](uint32 address, T value) {
          m_renderer->VDP2WriteCRAM(address, value);
          if constexpr (!poke) {
-@@ -935,6 +941,13 @@ void VDP::BeginVPhaseLastLine() {
+@@ -933,6 +939,13 @@ void VDP::BeginVPhaseLastLine() {
  
-     devlog::trace<grp::vdp2_render>("Begin VDP2 frame, VDP1 framebuffer {}", m_state.displayFB);
+     devlog::trace<grp::vdp2_render>("Begin VDP2 frame, VDP1 framebuffer {}", m_state.fbIndex.display);
  
 +    // Count a completed draw generation first observed in an active field.
 +    // This is not a pixel-uniqueness count and does not certify hardware timing.
-+    const uint64 visible = m_completedDrawGeneration[m_state.displayFB];
++    const uint64 visible = m_completedDrawGeneration[m_state.fbIndex.display];
 +    if (visible != 0 && visible != m_lastVisibleDrawGeneration) {
 +        ++m_frameCounters.visibleCompletedDraws;
 +        m_lastVisibleDrawGeneration = visible;
@@ -260,31 +260,31 @@ index 2369c61b..aef040c0 100644
      m_renderer->VDP2BeginFrame();
  
      m_state.regs2.TVSTAT.VBLANK = 0;
-@@ -942,6 +955,8 @@ void VDP::BeginVPhaseLastLine() {
+@@ -940,6 +953,8 @@ void VDP::BeginVPhaseLastLine() {
  }
  
  void VDP::VDP1SwapFramebuffer() {
 +    ++m_frameCounters.swaps;
 +    m_frameCounters.lastSwapCycle = m_scheduler.CurrentCount();
-     devlog::trace<grp::vdp1>("Swapping framebuffers - draw {}, display {}", m_state.displayFB, m_state.displayFB ^ 1);
+     devlog::trace<grp::vdp1>("Swapping framebuffers - draw {}, display {}", m_state.fbIndex.display,
+                              m_state.fbIndex.draw);
  
-     m_state.regs1.prevCommandAddress = m_state.regs1.currCommandAddress;
-@@ -987,6 +1002,9 @@ void VDP::VDP1BeginFrame() {
+@@ -985,6 +1000,9 @@ void VDP::VDP1BeginFrame() {
          }
      }
      if (valid) {
 +        ++m_frameCounters.begins;
 +        m_frameCounters.lastBeginCycle = m_scheduler.CurrentCount();
-+        m_completedDrawGeneration[m_state.displayFB ^ 1] = 0;
++        m_completedDrawGeneration[m_state.fbIndex.draw] = 0;
          m_renderer->VDP1BeginFrame();
  
          m_VDP1CtlState.drawing = true;
-@@ -999,6 +1017,8 @@ void VDP::VDP1BeginFrame() {
+@@ -997,6 +1015,8 @@ void VDP::VDP1BeginFrame() {
  }
  
  void VDP::VDP1EndFrame() {
-+    m_completedDrawGeneration[m_state.displayFB ^ 1] = ++m_frameCounters.ends;
++    m_completedDrawGeneration[m_state.fbIndex.draw] = ++m_frameCounters.ends;
 +    m_frameCounters.lastEndCycle = m_scheduler.CurrentCount();
-     devlog::trace<grp::vdp1>("End VDP1 frame on framebuffer {}", m_state.displayFB ^ 1);
+     devlog::trace<grp::vdp1>("End VDP1 frame on framebuffer {}", m_state.fbIndex.draw);
  
      m_VDP1CtlState.drawing = false;

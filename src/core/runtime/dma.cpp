@@ -28,8 +28,8 @@ extern "C" int sat_dma_scu_capable(const void* dst, const void* src, uint32_t by
     if (dst == nullptr || src == nullptr || bytes == 0u || (bytes & 3u) != 0u) return 0;
     const uint32_t s = logic::physical(src);
     const uint32_t d = logic::physical(dst);
-    if (((s | d) & 3u) != 0u) return 0;
-    return logic::route_allowed(logic::classify_span(s, bytes), logic::classify_span(d, bytes))
+    if (((s | d) & 3u) != 0u || logic::is_color_ram_span(d, bytes)) return 0;
+    return logic::copy_uses_scu(logic::classify_span(s, bytes), logic::classify_span(d, bytes))
         ? 1 : 0;
 }
 

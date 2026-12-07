@@ -66,7 +66,9 @@ sat_result_t sat_dma_copy(void* dst, const void* src, uint32_t bytes);
  * SAT_ERR_TIMEOUT / SAT_ERR_IO when the channel failed. */
 sat_result_t sat_dma_copy_sh2(void* dst, const void* src, uint32_t bytes);
 
-/* 1 when sat_dma_copy would use the SCU for this copy, else 0. */
+/* 1 when sat_dma_copy would use the SCU for this copy, else 0. Always 0 into
+ * Sound RAM: the SCU corrupts it on real hardware, so the CPU writes it.
+ * sat_dma_start and sat_dma_start_list still accept that destination. */
 int sat_dma_scu_capable(const void* dst, const void* src, uint32_t bytes);
 
 /* Asynchronous, no CPU fallback. Buffers must stay valid until

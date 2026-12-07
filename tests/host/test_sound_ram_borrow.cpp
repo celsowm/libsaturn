@@ -68,6 +68,14 @@ int main() {
     OK(sat_sound_ram_reserve(4u * ring, &offset) == SAT_OK && offset == kResidentSoundRamEnd && offset + 4u * ring == 0x80000u);
     reset_runtime_state();
     OK(claim::g_lent_rings == 0u && resident_ram_end() == kResidentSoundRamEnd);
+
+    // The whole registry is usable when the Sound RAM budget also fits.
+    OK(kSoundCapacity >= 68u && kAllocationCapacity >= kSoundCapacity);
+    g_initialized = 1u;
+    OK(sat_sound_ram_borrow_stream_rings(4u) == SAT_OK);
+    sat_sound_t sounds[kSoundCapacity];
+    for (uint16_t i = 0; i < kSoundCapacity; ++i) OK(sat_sound_create(&sounds[i], &desc) == SAT_OK);
+    OK(sat_sound_create(&sound, &desc) == SAT_ERR_CAPACITY);
     (void)whole;
     std::puts("test_sound_ram_borrow: OK");
     return 0;

@@ -421,6 +421,7 @@ struct Args {
     bool pal = false;                // run the console in the PAL video standard (50 Hz)
     std::string dump_fb_path;        // raw VDP1 display framebuffer, for visual checks
     std::string profile_pc_path;     // one master-SH2 PC sample per frame, for profiling
+    std::string profile_slave_pc_path;   // one slave-SH2 "PC PR" sample per frame: PR names a leaf's caller
     std::string profile_cycles_path; // master-SH2 cycles consumed by each program frame
     std::string profile_instructions_path; // master/slave SH-2 instructions per frame
     std::string profile_transfers_path; // VDP1 VRAM, VDP2 VRAM and CRAM words per frame
@@ -536,7 +537,7 @@ void print_usage() {
         "             [--trace-capacity N] [--snapshot-pc ADDRESS ...] (requires --debug-profile)\n"
         "             [--wram-low-fill BYTE] (injection only; prefill Low WRAM before program entry)\n"
         "             [--dump-wram-high <path>] [--misaligned-report <path>] [--watch-write ADDR:LEN[:FROM_FRAME]] [--dump-mem ADDR:BYTES:PATH ...] [--dump-sound-ram <path>] [--dump-audio <path>] [--pal] [--dump-fb <path>]\n"
-        "             [--profile-pc <path>] [--profile-cycles <path>] [--profile-instructions <path>] [--profile-transfers <path>] [--print-sh2-state]\n"
+        "             [--profile-pc <path>] [--profile-slave-pc <path>] [--profile-cycles <path>] [--profile-instructions <path>] [--profile-transfers <path>] [--print-sh2-state]\n"
         "             [--pad-script <path>] [--screenshot FRAME:PATH ...] [--screenshot-when ADDR:VALUE[+DELAY]:PATH ...]\n"
         "             [--video-observations CSV] [--video-crop X:Y:WIDTH:HEIGHT] (composited RGB changes per field)\n"
         "             [--vdp2-trace CSV] (every VDP2 register change, sampled at the end of each field)\n"
@@ -721,6 +722,10 @@ bool parse_args(int argc, char** argv, Args* out) {
             const char* v = next("--profile-pc");
             if (!v) return false;
             out->profile_pc_path = v;
+        } else if (arg == "--profile-slave-pc") {
+            const char* v = next("--profile-slave-pc");
+            if (!v) return false;
+            out->profile_slave_pc_path = v;
         } else if (arg == "--profile-cycles") {
             const char* v = next("--profile-cycles");
             if (!v) return false;
@@ -1026,9 +1031,9 @@ int main(int argc, char** argv) {
     // Headless readback must finish on this thread before inspecting pixels or
     // VRAM. Otherwise host renderer lag can make tracing appear to change the
     // guest picture, and FrameSink races the renderer's callback thread.
-    saturn->configuration.video.threadedVDP1=false;
-    saturn->configuration.video.threadedVDP2=false;
-    saturn->configuration.video.threadedDeinterlacer=false;
+    saturn->configuration.swRenderer.threadedVDP1=false;
+    saturn->configuration.swRenderer.threadedVDP2=false;
+    saturn->configuration.swRenderer.threadedDeinterlacer=false;
     saturn->EnableSH2CacheEmulation(args.sh2_cache);
     saturn->LoadIPL(std::span<uint8_t, ymir::sys::kIPLSize>(bios.data(), ymir::sys::kIPLSize));
     if (args.smpc_configured) {
@@ -1364,6 +1369,7 @@ int main(int argc, char** argv) {
     // emulated frames per program frame is exactly the case worth profiling,
     // and there the samples land squarely in whatever is eating the time.
     std::vector<uint32_t> pc_samples;
+    std::vector<std::array<uint32_t, 2>> slave_pc_samples;
     std::vector<uint64_t> cycle_samples;
     std::vector<std::array<uint64_t, 2>> instruction_samples;
     std::vector<std::array<uint64_t, 3>> transfer_samples;
@@ -1638,6 +1644,10 @@ int main(int argc, char** argv) {
             if (sampling_pc) {
                 pc_samples.push_back(sh2p.PC());
             }
+            if (!args.profile_slave_pc_path.empty()) {
+                auto& slave = saturn->slaveSH2.GetProbe();
+                slave_pc_samples.push_back({slave.PC(), slave.PR()});
+            }
             if (taking_screenshots) {
                 const auto write_shot = [&](const std::string& path) {
                     if (frame.pixels.empty()) {
@@ -1798,6 +1808,12 @@ int main(int argc, char** argv) {
         for (int r = 0; r < 16; r++) {
             std::fprintf(stderr, "  R%-2d = %08X\n", r, sh2p.R(static_cast<uint8_t>(r)));
         }
+        auto& slave = saturn->slaveSH2.GetProbe();
+        std::fprintf(stderr, "slave SH2: PC=%08X PR=%08X SR=%08X GBR=%08X VBR=%08X\n", slave.PC(), slave.PR(),
+                     static_cast<uint32_t>(slave.SR().u32), slave.GBR(), slave.VBR());
+        for (int r = 0; r < 16; r++) {
+            std::fprintf(stderr, "  R%-2d = %08X\n", r, slave.R(static_cast<uint8_t>(r)));
+        }
 
         // Dump the 32-bit word at [GBR+576] directly from whichever WRAM
         // region GBR points into -- this is the value 0x60402e4's busy-loop
@@ -1846,6 +1862,17 @@ int main(int argc, char** argv) {
             }
             std::fprintf(stderr, "[probe] wrote %zu PC samples to %s\n",
                          pc_samples.size(), args.profile_pc_path.c_str());
+        }
+    }
+
+    if (!args.profile_slave_pc_path.empty()) {
+        std::ofstream out(args.profile_slave_pc_path);
+        if (!out) {
+            std::fprintf(stderr, "failed to open --profile-slave-pc output: %s\n", args.profile_slave_pc_path.c_str());
+        } else {
+            for (const auto& s : slave_pc_samples) out << std::hex << s[0] << ' ' << s[1] << "\n";
+            std::fprintf(stderr, "[probe] wrote %zu slave PC/PR samples to %s\n", slave_pc_samples.size(),
+                         args.profile_slave_pc_path.c_str());
         }
     }
 
@@ -2238,7 +2265,7 @@ int main(int argc, char** argv) {
     j.key("synchronous_video_readback");j.value(true);
     j.key("nominal_refresh_hz");j.value(static_cast<uint64_t>(
         saturn->GetVideoStandard()==ymir::core::config::sys::VideoStandard::PAL?50:60));
-    const RatioU32 clock_factor=saturn->configuration.system.sh2ClockFactor;
+    const auto clock_factor=saturn->configuration.system.sh2ClockFactor.Get();
     j.key("sh2_clock_factor_num");j.value(static_cast<uint64_t>(clock_factor.Numerator()));
     j.key("sh2_clock_factor_den");j.value(static_cast<uint64_t>(clock_factor.Denominator()));
     j.key("header_application_address");j.value(static_cast<uint64_t>(master_instructions.app_pc));

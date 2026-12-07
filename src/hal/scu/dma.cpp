@@ -199,6 +199,8 @@ sat_result_t start(uint8_t level, const void* src, void* dst, uint32_t bytes) {
     return SAT_OK;
 }
 
+sat_result_t wait(uint8_t level);
+
 sat_result_t start_list(uint8_t level, const void* const* srcs, void* const* dsts,
                         const uint32_t* bytes, uint8_t count) {
     if (level >= logic::kLevelCount) return SAT_ERR_INVALID_ARG;
@@ -206,23 +208,41 @@ sat_result_t start_list(uint8_t level, const void* const* srcs, void* const* dst
         count > logic::kMaxListEntries) {
         return SAT_ERR_INVALID_ARG;
     }
-    logic::Transfer list[logic::kMaxListEntries];
+    logic::Transfer given[logic::kMaxListEntries];
     for (uint8_t i = 0u; i < count; ++i) {
-        list[i] = {logic::physical(srcs[i]),
-                   logic::physical(dsts[i]), bytes[i]};
+        given[i] = {logic::physical(srcs[i]),
+                    logic::physical(dsts[i]), bytes[i]};
+    }
+    logic::Transfer list[logic::kMaxTableEntries];
+    uint8_t pieces = 0u;
+    if (!logic::split_at_windows(given, count, list, logic::kMaxTableEntries, &pieces)) {
+        return SAT_ERR_INVALID_ARG;
     }
     if (level_blocked(level)) return SAT_ERR_BUSY;
     const uint32_t table = logic::physical(g_table[level]);
     if (logic::classify(table) != logic::Region::WorkRamH) return SAT_ERR_UNSUPPORTED;
-    SAT_TRY(take_completion(level));
-    if (observe_illegal() && !acknowledge_illegal()) return SAT_ERR_IO;
-    uint32_t add = 0u;
-    SAT_TRY(from_status(
-        logic::build_indirect(level, list, count, g_table[level], &add, nullptr)));
-    remember(level, list, count);
-    /* Indirect mode reads the table address from the write register. */
-    launch(level, 0u, table, 0u, add, logic::kModeIndirectImmediate);
-    return SAT_OK;
+    /* Check every piece before moving anything. */
+    for (uint8_t i = 0u; i < pieces; ++i) {
+        SAT_TRY(from_status(logic::check_transfer(level, list[i], nullptr)));
+    }
+    /* The table holds kMaxListEntries; a list that grew past it when split at the Work RAM-H windows runs its
+     * leading tables to completion first and returns while the last one runs. */
+    uint8_t first = 0u;
+    for (;;) {
+        const uint8_t left = static_cast<uint8_t>(pieces - first);
+        const uint8_t n = left < logic::kMaxListEntries ? left : logic::kMaxListEntries;
+        SAT_TRY(take_completion(level));
+        if (observe_illegal() && !acknowledge_illegal()) return SAT_ERR_IO;
+        uint32_t add = 0u;
+        SAT_TRY(from_status(
+            logic::build_indirect(level, list + first, n, g_table[level], &add, nullptr)));
+        remember(level, list + first, n);
+        /* Indirect mode reads the table address from the write register. */
+        launch(level, 0u, table, 0u, add, logic::kModeIndirectImmediate);
+        first = static_cast<uint8_t>(first + n);
+        if (first == pieces) return SAT_OK;
+        SAT_TRY(wait(level));
+    }
 }
 
 sat_result_t wait(uint8_t level) {
@@ -257,7 +277,10 @@ sat_result_t copy(void* dst, const void* src, uint32_t bytes) {
     const uint32_t d = logic::physical(dst);
     const bool routable = bytes >= kMinDmaBytes && ((s | d | bytes) & 3u) == 0u &&
         logic::route_allowed(logic::classify_span(s, bytes), logic::classify_span(d, bytes));
-    if (!g_enabled || !routable || level_blocked(0u)) {
+    /* The Sound RAM half of logic::copy_uses_scu, kept apart because the
+     * combined predicate compiled 244 bytes larger. */
+    if (!g_enabled || !routable || logic::classify(d) == logic::Region::Scsp ||
+        logic::is_color_ram_span(d, bytes) || level_blocked(0u)) {
         cpu_copy(dst, src, bytes);
         ++g_stats.cpu_copies;
         g_stats.bytes_cpu += bytes;
@@ -268,6 +291,10 @@ sat_result_t copy(void* dst, const void* src, uint32_t bytes) {
     while (done < bytes) {
         uint32_t chunk = bytes - done;
         if (chunk > logic::kMaxBytes[0]) chunk = logic::kMaxBytes[0];
+        const uint32_t room_s = logic::window_room(s + done);
+        const uint32_t room_d = logic::window_room(d + done);
+        if (chunk > room_s) chunk = room_s;
+        if (chunk > room_d) chunk = room_d;
         SAT_TRY(start(0u, static_cast<const uint8_t*>(src) + done,
                       static_cast<uint8_t*>(dst) + done, chunk));
         SAT_TRY(wait(0u));

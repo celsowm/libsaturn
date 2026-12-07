@@ -15,6 +15,13 @@ constexpr uint8_t kLevelCount = 3u;
 constexpr uint32_t kMaxBytes[kLevelCount] = {0x100000u, 0x1000u, 0x1000u};
 /* Longest indirect list this library builds (three longwords each). */
 constexpr uint8_t kMaxListEntries = 16u;
+/* Pieces a list may become when split at Work RAM-H windows (each entry of up to 128 KiB becomes at most two).
+ * Tables still hold kMaxListEntries; a longer split list runs as consecutive tables. */
+constexpr uint8_t kMaxTableEntries = 32u;
+/* On a real Saturn (SAROO, 2026-12-05) a 4 KiB SCU DMA from Work RAM-H at 0601FB90 wrote every word, but every
+ * word read from 06020000 on was wrong (1480 of 2048); one that stayed below it was exact. So no transfer may
+ * cross a 128 KiB boundary of Work RAM-H. Emulators pass both. */
+constexpr uint32_t kWorkRamHWindow = 0x20000u;
 constexpr uint8_t kWordsPerEntry = 3u;
 
 constexpr uint32_t kRegisterBase = 0x25FE0000u;
@@ -66,6 +73,7 @@ enum class Status : uint8_t {
     Misaligned,    /* an address is not a longword boundary */
     IllegalRoute,  /* the manual forbids this source/destination pair */
     BadList,       /* empty, too long, or entries that disagree on the add value */
+    CrossesWindow, /* a Work RAM-H side crosses a 128 KiB boundary (kWorkRamHWindow) */
     NoTable        /* an indirect table must live in Work RAM-H */
 };
 
@@ -99,6 +107,16 @@ inline Region classify_span(uint32_t phys, uint32_t bytes) {
     return classify(static_cast<uint32_t>(last)) == first ? first : Region::Other;
 }
 
+/* Bytes from phys to the next Work RAM-H window boundary; no limit elsewhere. */
+inline uint32_t window_room(uint32_t phys) {
+    /* Work RAM-H and its mirrors: 0x06000000..0x07FFFFFF. */
+    return (phys & 0x06000000u) == 0x06000000u ? kWorkRamHWindow - (phys & (kWorkRamHWindow - 1u)) : 0xFFFFFFFFu;
+}
+
+inline bool crosses_window(uint32_t src, uint32_t dst, uint32_t bytes) {
+    return bytes > window_room(src) || bytes > window_room(dst);
+}
+
 inline bool is_b_bus(Region r) {
     return r == Region::Scsp || r == Region::Vdp1 || r == Region::Vdp2;
 }
@@ -113,6 +131,21 @@ inline bool route_allowed(Region src, Region dst) {
     if (src == Region::WorkRamH && dst == Region::WorkRamH) return false;
     if (is_b_bus(src) && is_b_bus(dst)) return false;
     return true;
+}
+
+/* What sat_dma_copy and the library's uploads hand to the SCU: narrower than
+ * route_allowed. Sound RAM is written by the CPU: on a real Saturn (SAROO,
+ * 2026-12-04) SCU DMA from Work RAM-H left 262138 of 262144 words wrong, the
+ * CPU copy none. Emulators pass both. */
+inline bool copy_uses_scu(Region src, Region dst) {
+    return dst != Region::Scsp && route_allowed(src, dst);
+}
+
+/* VDP2 colour RAM is written by the CPU as well: on the same console (2026-12-05) the menu's palettes uploaded by
+ * SCU DMA read back wrong and showed wrong colours, while VDP1 pictures copied by the CPU read back right.
+ * Emulators pass both. A palette is at most 4 KiB, so the CPU copy costs little. */
+inline bool is_color_ram_span(uint32_t phys, uint32_t bytes) {
+    return bytes != 0u && phys < 0x05F01000u && phys + bytes > 0x05F00000u;
 }
 
 inline uint32_t add_value(Region dst) {
@@ -146,6 +179,7 @@ inline Status check_transfer(uint8_t level, const Transfer& t, Region* dst_regio
         return Status::BadSize;
     }
     if (((t.src | t.dst) & 3u) != 0u) return Status::Misaligned;
+    if (crosses_window(t.src, t.dst, t.bytes)) return Status::CrossesWindow;
     const Region s = classify_span(t.src, t.bytes);
     const Region d = classify_span(t.dst, t.bytes);
     if (!route_allowed(s, d)) return Status::IllegalRoute;
@@ -172,7 +206,7 @@ inline Status plan_direct(uint8_t level, const Transfer& t, Plan* out) {
 inline Status build_indirect(uint8_t level, const Transfer* list, uint8_t count,
                              uint32_t* words, uint32_t* add, Region* first_dst) {
     if (level >= kLevelCount) return Status::BadLevel;
-    if (list == nullptr || words == nullptr || count == 0u || count > kMaxListEntries) {
+    if (list == nullptr || words == nullptr || count == 0u || count > kMaxTableEntries) {
         return Status::BadList;
     }
     uint32_t shared_add = 0u;
@@ -194,6 +228,25 @@ inline Status build_indirect(uint8_t level, const Transfer* list, uint8_t count,
     }
     if (add != nullptr) *add = shared_add;
     return Status::Ok;
+}
+
+/* Splits each entry where a Work RAM-H side meets a window boundary. False if more than `capacity` pieces. */
+inline bool split_at_windows(const Transfer* in, uint8_t count, Transfer* out, uint8_t capacity,
+                             uint8_t* out_count) {
+    uint8_t n = 0u;
+    for (uint8_t i = 0u; i < count; ++i) {
+        Transfer t = in[i];
+        while (t.bytes != 0u) {
+            if (n == capacity) return false;
+            uint32_t piece = t.bytes;
+            if (piece > window_room(t.src)) piece = window_room(t.src);
+            if (piece > window_room(t.dst)) piece = window_room(t.dst);
+            out[n++] = {t.src, t.dst, piece};
+            t.src += piece; t.dst += piece; t.bytes -= piece;
+        }
+    }
+    *out_count = n;
+    return true;
 }
 
 inline uint32_t level_register(uint8_t level, uint32_t offset) {

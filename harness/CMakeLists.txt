@@ -14,9 +14,9 @@ project(libsaturn_harness CXX)
 
 include(FetchContent)
 
-# Pin: StrikerX3/Ymir @ main, captured 2026-07-31. Bump deliberately, not by
+# Pin: StrikerX3/Ymir release v0.4.1 (2026-10-18). Bump deliberately, not by
 # accident — re-verify harness/tests still pass after moving this.
-set(YMIR_PIN_COMMIT "5c571f680e3606de08813af4de43dc00e90cc6e3")
+set(YMIR_PIN_COMMIT "d49c0868cf9998d279394498ad0cd0efbd102ccb")
 
 # ymir-core is a library-only consumer of Ymir: no SDL3 frontend, no ImGui
 # debugger UI, no tests/tools app. Ymir's own CMakeLists.txt defaults
@@ -38,6 +38,19 @@ set(Ymir_ENABLE_UPDATE_CHECKS OFF CACHE BOOL "" FORCE)
 # ConcurrentQueue template instantiation, a known class of GCC/MinGW LTO
 # duplicate-section bug. This only affects optimization, not correctness.
 set(Ymir_ENABLE_IPO OFF CACHE BOOL "" FORCE)
+
+# Ymir stops configuring on macOS without the Metal compilers, although without DXC it compiles no shader at
+# all. With the Command Line Tools only (no Xcode), stand-ins satisfy that check; spirv-cross must be installed.
+if(APPLE)
+    execute_process(COMMAND xcrun -find metal RESULT_VARIABLE LIBSATURN_NO_METAL OUTPUT_QUIET ERROR_QUIET)
+    find_program(LIBSATURN_DXC dxc)
+    if(NOT LIBSATURN_NO_METAL EQUAL 0 AND NOT LIBSATURN_DXC)
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/nometal")
+        file(CREATE_LINK /usr/bin/true "${CMAKE_BINARY_DIR}/nometal/metal" SYMBOLIC)
+        file(CREATE_LINK /usr/bin/true "${CMAKE_BINARY_DIR}/nometal/metallib" SYMBOLIC)
+        list(PREPEND CMAKE_PROGRAM_PATH "${CMAKE_BINARY_DIR}/nometal")
+    endif()
+endif()
 
 FetchContent_Declare(
     ymir
@@ -83,6 +96,15 @@ endforeach()
 add_executable(probe src/probe_main.cpp)
 target_link_libraries(probe PRIVATE ymir::ymir-core)
 target_compile_features(probe PRIVATE cxx_std_20)
+
+# A downstream project may add its own diagnostic targets to this existing
+# Ymir build without copying the SDK or changing the generic probe. The file
+# is named by the caller and contains no downstream-specific logic here.
+set(LIBSATURN_HARNESS_EXTRA_CMAKE "" CACHE FILEPATH
+    "Optional downstream CMake fragment for additional harness targets")
+if(LIBSATURN_HARNESS_EXTRA_CMAKE)
+    include("${LIBSATURN_HARNESS_EXTRA_CMAKE}")
+endif()
 
 enable_testing()
 add_executable(test_video_observation tests/video_observation_test.cpp)

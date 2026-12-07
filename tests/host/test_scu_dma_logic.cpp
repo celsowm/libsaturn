@@ -32,6 +32,36 @@ static void routes_follow_the_manual() {
     assert(route_allowed(Region::WorkRamH, Region::Vdp1));
     assert(route_allowed(Region::WorkRamH, Region::Vdp2));
     assert(route_allowed(Region::WorkRamH, Region::Scsp));
+    /* Sound RAM stays on the CPU: SCU DMA corrupts it on real hardware. */
+    assert(!copy_uses_scu(Region::WorkRamH, Region::Scsp));
+    assert(!copy_uses_scu(Region::ABus, Region::Scsp));
+    assert(copy_uses_scu(Region::WorkRamH, Region::Vdp1));
+    assert(copy_uses_scu(Region::WorkRamH, Region::Vdp2));
+    /* Work RAM-H windows (SAROO console, 2026-12-05). */
+    assert(window_room(0x0601FB90u) == 0x470u);
+    assert(window_room(0x05C00000u) == 0xFFFFFFFFu);
+    assert(crosses_window(0x0601FB90u, 0x05C00000u, 4096u));
+    assert(!crosses_window(0x0601FB90u, 0x05C00000u, 0x470u));
+    assert(!crosses_window(0x06020000u, 0x05C00000u, 0x20000u));
+    {
+        Transfer d{};
+        assert(check_transfer(0u, {0x0601FB90u, 0x05C00000u, 4096u}, nullptr) == Status::CrossesWindow);
+        Plan plan{};
+        assert(plan_direct(0u, {0x06020000u, 0x05E00000u, 4096u}, &plan) == Status::Ok);
+        const Transfer in[2] = {{0x0601FB90u, 0x05C00000u, 4096u}, {0x06000000u, 0x05E00000u, 64u}};
+        Transfer out[4];
+        uint8_t n = 0u;
+        assert(split_at_windows(in, 2u, out, 4u, &n) && n == 3u);
+        assert(out[0].bytes == 0x470u && out[1].src == 0x06020000u && out[1].dst == 0x05C00470u);
+        assert(out[1].bytes == 4096u - 0x470u && out[2].bytes == 64u);
+        assert(!split_at_windows(in, 2u, out, 2u, &n));
+        (void)d;
+    }
+    assert(is_color_ram_span(0x05F00000u, 512u));
+    assert(is_color_ram_span(0x05F00E00u, 512u));
+    assert(is_color_ram_span(0x05EFFFFCu, 8u));
+    assert(!is_color_ram_span(0x05E00000u, 0x1000u));
+    assert(!is_color_ram_span(0x05F01000u, 4u));
     assert(route_allowed(Region::Vdp1, Region::WorkRamH));
     assert(route_allowed(Region::ABus, Region::WorkRamH));
     assert(route_allowed(Region::ABus, Region::Vdp2));
@@ -58,7 +88,8 @@ static void direct_plan_encodes_the_registers() {
     assert(p.add == 0x102u);  /* Work RAM is written 4 bytes at a time */
 
     /* The level maximum is written as 0 (D0C is 20 bits, D1C/D2C 12). */
-    const Transfer full0{0x06000000u, 0x05E00000u, 0x100000u};
+    /* From the A-bus: a whole megabyte of Work RAM-H would cross its 128 KiB windows. */
+    const Transfer full0{0x02000000u, 0x05E00000u, 0x100000u};
     assert(plan_direct(0u, full0, &p) == Status::Ok && p.count == 0u);
     const Transfer full1{0x06000000u, 0x05E00000u, 0x1000u};
     assert(plan_direct(2u, full1, &p) == Status::Ok && p.count == 0u);
@@ -97,12 +128,12 @@ static void indirect_table_ends_on_the_last_entry() {
 }
 
 static void indirect_lists_are_checked_as_a_whole() {
-    uint32_t words[kMaxListEntries * kWordsPerEntry] = {};
+    uint32_t words[kMaxTableEntries * kWordsPerEntry] = {};
     uint32_t add = 0u;
-    Transfer many[kMaxListEntries + 1u];
+    Transfer many[kMaxTableEntries + 1u];
     for (auto& t : many) t = {0x06000000u, 0x05C00000u, 4u};
-    assert(build_indirect(0u, many, kMaxListEntries, words, &add, nullptr) == Status::Ok);
-    assert(build_indirect(0u, many, kMaxListEntries + 1u, words, &add, nullptr) ==
+    assert(build_indirect(0u, many, kMaxTableEntries, words, &add, nullptr) == Status::Ok);
+    assert(build_indirect(0u, many, kMaxTableEntries + 1u, words, &add, nullptr) ==
            Status::BadList);
     assert(build_indirect(0u, many, 0u, words, &add, nullptr) == Status::BadList);
     assert(build_indirect(0u, nullptr, 1u, words, &add, nullptr) == Status::BadList);

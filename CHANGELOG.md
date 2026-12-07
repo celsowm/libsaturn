@@ -9,6 +9,11 @@ The version is defined once, in the `VERSION` file.
 
 ## [Unreleased]
 
+- `saturn/timeline.h`: header-only frame timeline for the Master, the Slave and the SCU DSP on one time axis, with
+  `examples/timeline_demo` and `docs/FRAME_TIMELINE.md`. Checked on the host, in Ymir and once on a console.
+- Fixed broken sound on real hardware (movies, streams and samples): `sat_dma_copy` and the library's Sound RAM
+  uploads now write Sound RAM with the CPU. SCU DMA into it corrupted the data on a Saturn with a SAROO, which no
+  emulator reproduced.
 - `sat_movie_play_options_t.cpu_copy` (taken from a reserved byte, so a zeroed options struct behaves as before): 1
   writes each picture into VDP2 VRAM with 32-bit CPU stores instead of the SCU DMA, for a program that keeps the
   DMA busy or needs it off. Slower; 0 keeps the DMA.

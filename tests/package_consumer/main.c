@@ -8,6 +8,7 @@
 #include <saturn/int_math.h>
 #include <saturn/fx_compositor.h>
 #include <saturn/profile.h>
+#include <saturn/timeline.h>
 #include <saturn/water.h>
 #include <saturn/water_actor.h>
 #include <saturn/water_plane.h>
@@ -30,6 +31,14 @@ int main(void) {
         !sat_profile_enter(&profile, 0, 1) ||
         !sat_profile_leave(&profile, 0, 3) ||
         !sat_profile_complete(&profile) || counters[0].exclusive != 2) {
+        for (;;) {}
+    }
+    sat_timeline_lane_t lane;
+    sat_timeline_span_t lane_spans[1];
+    sat_timeline_init(&lane, lane_spans, 1);
+    sat_timeline_begin(&lane, 1, 5);
+    sat_timeline_end(&lane, 9);
+    if (sat_timeline_total(&lane, 1) != 4) {
         for (;;) {}
     }
     volatile int32_t negative_fraction = -4097;

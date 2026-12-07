@@ -16,6 +16,11 @@ struct Command {
 
 using CdWord = uint16_t __attribute__((may_alias));
 
+/* Get Status reports this in CR1's high byte (low nibble) once the drive has paused. */
+constexpr uint16_t kStatusPause = 0x01u;
+/* Get Status polls while the drive comes to a pause; each is a full command round trip. */
+constexpr uint32_t kPausePolls = 4000u;
+
 #if defined(SAT_CD_BLOCK_TEST_BUS)
 uint16_t read_reg(uint32_t address) { return sat_cd_test_read(address); }
 void write_reg(uint32_t address, uint16_t value) { sat_cd_test_write(address, value); }
@@ -424,6 +429,25 @@ sat_result_t stream_begin(sat_cd_block_t* block, uint32_t lba, uint32_t sector_c
     return SAT_OK;
 }
 
+/* Stops the drive, then drops what it read. Without the pause a drive left on
+ * the rest of the range keeps filling the buffer, and on a SAROO (2026-12-04:
+ * a skipped opening movie, then a black screen instead of the title) the next
+ * read does not get through. Emulators never showed it. The pause is Seek with
+ * position FFFFFF; Get Status reads 1 once the pickup has stopped. */
+sat_result_t stop_drive(sat_cd_block_t* block) {
+    begin_operation(block);
+    SAT_TRY(execute_and_wait(block, {0x11FFu, 0xFFFFu, 0u, 0u}, 0u));
+    for (uint32_t i = 0u; i < kPausePolls; ++i) {
+        Command response{};
+        const sat_result_t polled = execute(block, {0x0000u, 0u, 0u, 0u}, 0u, &response);
+        if (polled == SAT_OK && ((response.cr1 >> 8) & 0x0Fu) == kStatusPause) break;
+        if (polled != SAT_OK && polled != SAT_ERR_BUSY) break;  /* drop the buffer anyway */
+    }
+    /* Drops what the buffer holds, as sat_cd_block_init does; the next play replaces the drive's range. */
+    begin_operation(block);
+    return execute_and_wait(block, {0x48fcu, 0u, 0u, 0u}, SAT_CD_BLOCK_HIRQ_ESEL);
+}
+
 }  // namespace
 
 extern "C" sat_result_t sat_cd_stream_begin(
@@ -455,9 +479,8 @@ extern "C" sat_result_t sat_cd_stream_abort(sat_cd_block_t* block) {
     if (block->stream_active == 0u) return SAT_OK;
     if (block->read_active != 0u) return SAT_ERR_BUSY;
     close_stream(block);
-    /* Drops what the buffer holds, as sat_cd_block_init does; the next play replaces the drive's range. */
     block->read_active = 1u;
-    const sat_result_t status = execute_and_wait(block, {0x48fcu, 0u, 0u, 0u}, SAT_CD_BLOCK_HIRQ_ESEL);
+    const sat_result_t status = stop_drive(block);
     block->read_active = 0u;
     return status;
 }

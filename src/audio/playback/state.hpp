@@ -18,11 +18,12 @@
  * headers, while the SCSP service composes storage and hardware transactions. */
 namespace saturn::core::audio::playback {
 
-constexpr uint16_t kSoundCapacity=64u;
+/* 32 distinct game effects plus two full 18-clip fighter voice packs. */
+constexpr uint16_t kSoundCapacity=68u;
 constexpr uint16_t kVoiceCapacity=32u;
 constexpr uint16_t kResidentVoiceCapacity=
     kVoiceCapacity-saturn::core::kAudioStreamCapacity;
-constexpr uint16_t kAllocationCapacity=64u;
+constexpr uint16_t kAllocationCapacity=68u;
 constexpr uint32_t kSoundRamBase=saturn::hal::scsp::kSystemReservedBytes;
 constexpr uint32_t kResidentSoundRamEnd=saturn::core::kAudioStreamRamBase;
 constexpr uint32_t kStreamRingBytes=2u*saturn::core::kAudioStreamChunkBytes;
