@@ -1,5 +1,7 @@
 #include "saturn/pc_sample.h"
 
+#include <stddef.h>
+
 #include "src/core/startup/memory_layout.hpp"
 #include "src/hal/sh2/cpu.hpp"
 #include "src/hal/sh2/interrupt.hpp"
@@ -87,6 +89,8 @@ extern "C" sat_result_t sat_pc_sample_start(sat_pc_sample_t* sampler, uint16_t* 
     s->limit = count << shift;
     s->shift = shift;
     s->count = count;
+    s->zoom_count = 0u;   /* no zoom until sat_pc_sample_zoom */
+    s->zoom = nullptr;
     s->period = period;
     s->reload = static_cast<uint16_t>(kWtcntKey | ((kMaximumPeriod - period) & 0xFFu));
     sat_pc_sample_clear(sampler);
@@ -144,6 +148,12 @@ extern "C" void sat_pc_sample_clear(sat_pc_sample_t* sampler) {
     volatile uint16_t* const blocks = through(s->blocks);
     if (blocks == nullptr) return;
     for (uint32_t i = 0u; i < s->count; ++i) blocks[i] = 0u;
+    if (s->zoom_count != 0u && s->zoom != nullptr) {
+        volatile uint16_t* const fine = through(s->zoom);
+        const uint32_t n = s->zoom_count << (s->shift - s->zoom_shift);
+        for (uint32_t i = 0u; i < n; ++i) fine[i] = 0u;
+    }
+    s->zoom_hits = 0u;
     s->total = 0u;
     s->outside = 0u;
 }
@@ -165,6 +175,65 @@ extern "C" uint32_t sat_pc_sample_top(const sat_pc_sample_t* sampler, uint16_t* 
         }
         hits[at] = h;
         index[at] = static_cast<uint16_t>(i);
+    }
+    return found;
+}
+
+/* The handler's offsets hold where pointers are 32 bits (the SH-2). */
+static_assert(sizeof(void*) != 4u || (offsetof(sat_pc_sample_t, zoom) == 32u && offsetof(sat_pc_sample_t, zoom_count) == 36u &&
+                  offsetof(sat_pc_sample_t, zoom_shift) == 40u && offsetof(sat_pc_sample_t, zoom_block) == 44u &&
+                  offsetof(sat_pc_sample_t, zoom_hits) == 60u),
+              "pc_sample_isr_sh2.s reads these offsets");
+
+extern "C" sat_result_t sat_pc_sample_zoom(sat_pc_sample_t* sampler, uint16_t* fine, uint32_t capacity,
+                                           const uint16_t* blocks, uint32_t n, unsigned zoom_shift) {
+    if (sampler == nullptr || n > SAT_PC_SAMPLE_ZOOM_BLOCKS) return SAT_ERR_INVALID_ARG;
+    sat_pc_sample_t* const s = through(sampler);
+    /* Off first: the handler reads zoom_count before anything else of the zoom. */
+    s->zoom_count = 0u;
+    if (n == 0u) return SAT_OK;
+    if (fine == nullptr || blocks == nullptr || zoom_shift < 1u || zoom_shift >= s->shift)
+        return SAT_ERR_INVALID_ARG;
+    const uint32_t per_block = 1u << (s->shift - zoom_shift);
+    if (capacity < n * per_block) return SAT_ERR_INVALID_ARG;
+    for (uint32_t i = 0u; i < n; ++i)
+        if (blocks[i] >= s->count) return SAT_ERR_INVALID_ARG;
+    s->zoom = through(fine);
+    s->zoom_shift = zoom_shift;
+    for (uint32_t i = 0u; i < n; ++i) s->zoom_block[i] = blocks[i];
+    s->zoom_count = n;   /* the handler zooms from here on, and leaves the block counts alone */
+    /* Cleared after the switch, since `fine` may be the block array the
+     * handler counted in until then; a sample landing during the clear may be
+     * lost. */
+    volatile uint16_t* const counts = through(fine);
+    for (uint32_t i = 0u; i < n * per_block; ++i) counts[i] = 0u;
+    s->zoom_hits = 0u;
+    return SAT_OK;
+}
+
+extern "C" uint32_t sat_pc_sample_zoom_top(const sat_pc_sample_t* sampler, uint32_t* address, uint16_t* hits,
+                                           uint32_t n) {
+    if (sampler == nullptr || address == nullptr || hits == nullptr || n == 0u) return 0u;
+    const sat_pc_sample_t* const s = through(sampler);
+    const uint32_t zoomed = s->zoom_count;
+    if (zoomed == 0u) return 0u;
+    const unsigned fine_bits = s->shift - s->zoom_shift;
+    const uint32_t per_block = 1u << fine_bits;
+    const volatile uint16_t* const counts = through(s->zoom);
+    uint32_t found = 0u;
+    for (uint32_t i = 0u; i < zoomed * per_block; ++i) {
+        const uint16_t h = counts[i];
+        if (h == 0u || (found == n && h <= hits[n - 1u])) continue;
+        const uint32_t at_address = s->base + (static_cast<uint32_t>(s->zoom_block[i >> fine_bits]) << s->shift) +
+                                    ((i & (per_block - 1u)) << s->zoom_shift);
+        uint32_t at = found < n ? found++ : n - 1u;
+        while (at > 0u && hits[at - 1u] < h) {
+            hits[at] = hits[at - 1u];
+            address[at] = address[at - 1u];
+            --at;
+        }
+        hits[at] = h;
+        address[at] = at_address;
     }
     return found;
 }

@@ -109,6 +109,9 @@ struct InstructionCounter final : ymir::debug::ISH2Tracer {
     void ExecutionStepCompleted(uint32_t pc,uint64_t cycles,bool instruction) override {
         profile.complete(pc,cycles,instruction);
     }
+    void BusAccess(uint32_t pc,uint32_t address,uint32_t kind) override {
+        profile.access(pc,address,kind);
+    }
     void Call(uint32_t target) override {
         if(profile.active)++profile.calls;
         profile.event("call",current_pc,target);
@@ -2522,8 +2525,11 @@ int main(int argc, char** argv) {
     if(!args.debug_profile.empty()) {
         const std::string& prefix=args.debug_profile;
         std::ofstream pcs(prefix+".pc.csv"),events(prefix+".events.csv"),
-            snapshots(prefix+".snapshots.csv"),frames(prefix+".frames.csv"),meta(prefix+".json");
-        if(!pcs || !events || !snapshots || !frames || !meta) {
+            snapshots(prefix+".snapshots.csv"),frames(prefix+".frames.csv"),meta(prefix+".json"),
+            bus(prefix+".bus.csv"),lines(prefix+".lines.csv");
+        bus<<"cpu,pc,region,kind,count\n";
+        lines<<"cpu,line,kind,count\n";
+        if(!pcs || !events || !snapshots || !frames || !meta || !bus || !lines) {
             std::fprintf(stderr,"cannot create debug profile files at %s\n",prefix.c_str());return 1;
         }
         pcs<<"cpu,pc,instructions,execution_cycles\n";
@@ -2560,6 +2566,10 @@ int main(int argc, char** argv) {
                 pcs<<name<<','<<pc<<','<<cost.instructions<<','<<cost.cycles<<'\n';
             for(const auto& e:p.events)
                 events<<name<<','<<e.frame<<','<<e.kind<<','<<e.pc<<','<<e.target<<','<<e.instructions<<','<<e.cycles<<'\n';
+            for(const auto& [key,n]:p.bus)
+                bus<<name<<','<<(key>>8)<<','<<((key>>4)&15u)<<','<<(key&15u)<<','<<n<<'\n';
+            for(const auto& [key,n]:p.lines)
+                lines<<name<<','<<(key&~15u)<<','<<(key&15u)<<','<<n<<'\n';
             for(const auto& s:cpu->snapshots) {
                 snapshots<<name<<','<<s.frame;
                 for(auto r:s.regs)snapshots<<','<<r;

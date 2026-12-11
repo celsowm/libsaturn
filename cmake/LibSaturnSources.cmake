@@ -22,6 +22,7 @@ set(LIBSATURN_CORE_SOURCES
     src/core/runtime/format.cpp
     src/core/runtime/irq.cpp
     src/core/runtime/panic.cpp
+    src/core/runtime/membench.cpp
     src/core/runtime/pc_sample.cpp
     src/core/runtime/pc_sample_isr_sh2.s
     src/core/runtime/scu_dsp.cpp

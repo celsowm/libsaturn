@@ -1,8 +1,8 @@
 diff --git a/libs/ymir-core/include/ymir/debug/sh2_tracer_base.hpp b/libs/ymir-core/include/ymir/debug/sh2_tracer_base.hpp
-index 23f38607..af005269 100644
+index 23f38607..ccf354bf 100644
 --- a/libs/ymir-core/include/ymir/debug/sh2_tracer_base.hpp
 +++ b/libs/ymir-core/include/ymir/debug/sh2_tracer_base.hpp
-@@ -42,6 +42,11 @@ struct ISH2Tracer {
+@@ -42,6 +42,15 @@ struct ISH2Tracer {
      /// @param[in] delaySlot indicates if the instruction is executing in a delay slot
      virtual void ExecuteInstruction(uint32 pc, uint16 opcode, bool delaySlot) {}
  
@@ -10,6 +10,10 @@ index 23f38607..af005269 100644
 +    // access costs. Interrupt entry is a step but not an instruction. Does
 +    // not include sleep/standby scheduler time or separately advanced DMA.
 +    virtual void ExecutionStepCompleted(uint32 pc, uint64 cycles, bool instruction) {}
++
++    // Harness diagnostic: one data or instruction access. kind: 0 cache hit, 1 cache miss (line fill),
++    // 2 cache-through read, 3 write; plus 4 for an instruction fetch. address is the bus address.
++    virtual void BusAccess(uint32 pc, uint32 address, uint32 kind) {}
 +
      /// @brief Invoked when the CPU finishes a delayed branch, that is, executes an instruction in a delay slot.
      /// @param[in] pc the current program counter
@@ -151,7 +155,7 @@ index 14e526a0..5f1058da 100644
      void DetachAllTracers() {
          masterSH2.UseTracer(nullptr);
 diff --git a/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp b/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
-index 6c336f30..17fdc2b8 100644
+index 6c336f30..0c0d5ed1 100644
 --- a/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
 +++ b/libs/ymir-core/src/ymir/hw/sh2/sh2.cpp
 @@ -458,7 +458,13 @@ FLATTEN uint64 SH2::Advance(uint64 cycles, uint64 spilloverCycles) {
@@ -192,7 +196,28 @@ index 6c336f30..17fdc2b8 100644
          }
          address &= kAddressMask;
      }
-@@ -779,9 +793,15 @@ void SH2::MemWrite(uint32 address, T value) {
+@@ -668,6 +682,10 @@ T SH2::MemRead(uint32 address) {
+                 uint32 way = entry.FindWay(address);
+ 
+                 if constexpr (!peek) {
++                    if (m_tracer) {
++                        m_tracer->BusAccess(PC, address & 0x7FFFFFF,
++                                            (IsValidCacheWay(way) ? 0u : 1u) | (instrFetch ? 4u : 0u));
++                    }
+                     if (!IsValidCacheWay(way)) {
+                         // Cache miss
+                         way = m_cache.SelectWay<instrFetch>(address);
+@@ -708,6 +726,9 @@ T SH2::MemRead(uint32 address) {
+         if constexpr (peek) {
+             return m_bus.Peek<T>(address & 0x7FFFFFF);
+         } else {
++            if (m_tracer && (partition != 0 || !emulateCache || !m_cache.CCR.CE)) {
++                m_tracer->BusAccess(PC, address & 0x7FFFFFF, 2u | (instrFetch ? 4u : 0u));
++            }
+             return m_bus.Read<T>(address & 0x7FFFFFF);
+         }
+     case 0b010: // associative purge
+@@ -779,9 +800,18 @@ void SH2::MemWrite(uint32 address, T value) {
              devlog::trace<grp::mem>(m_logPrefix, "[PC = {:08X}] WARNING: misaligned {}-bit write to {:08X} = {:X}", PC,
                                      sizeof(T) * 8, address, value);
              // TODO: address error (misaligned access)
@@ -203,6 +228,9 @@ index 6c336f30..17fdc2b8 100644
 +    if constexpr (!poke) {
 +        if (m_watch.length != 0) {
 +            NoteWatch(address & 0x7FFFFFF, static_cast<uint8>(sizeof(T)), static_cast<uint32>(value));
++        }
++        if (m_tracer && partition <= 1u) {
++            m_tracer->BusAccess(PC, address & 0x7FFFFFF, 3u);
 +        }
 +    }
  

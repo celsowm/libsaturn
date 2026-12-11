@@ -5,7 +5,9 @@
  *
  * sat_pc_sample_t (include/saturn/pc_sample.h):
  *   0 blocks (cache-through), 4 base, 8 limit, 12 shift, 16 total,
- *   20 outside, 24 period (u16), 26 reload (u16), 28 count.
+ *   20 outside, 24 period (u16), 26 reload (u16), 28 count,
+ *   32 zoom (cache-through), 36 zoom_count, 40 zoom_shift,
+ *   44 zoom_block[8] (u16), 60 zoom_hits.
  * On entry the stack holds the interrupted PC, then SR. */
 
     .section .text.sat_pc_sample_isr,"ax",@progbits
@@ -33,8 +35,10 @@ _sat_pc_sample_isr_slave:
 .Lcommon:
     mov.l r2,@-r15
     mov.l r3,@-r15
+    mov.l r4,@-r15
+    mov.l r5,@-r15
     mov r0,r3
-    mov.l @(16,r15),r1          /* the interrupted PC */
+    mov.l @(24,r15),r1          /* the interrupted PC */
     mov.l @(16,r3),r2
     add #1,r2
     mov.l r2,@(16,r3)           /* total */
@@ -43,11 +47,16 @@ _sat_pc_sample_isr_slave:
     mov.l @(8,r3),r2
     cmp/hs r2,r1                /* offset >= limit, unsigned: outside */
     bt .Loutside
+    mov r1,r4                   /* the offset, for the zoom */
     mov.l @(12,r3),r2           /* shift, at least 1 */
 .Lshift:
     dt r2
     bf/s .Lshift
     shlr r1
+    mov r1,r5                   /* the block */
+    mov.l @(36,r3),r2           /* zoom_count: while zooming, only fine blocks count */
+    tst r2,r2
+    bf .Lzoom
     add r1,r1                   /* the block's count is a u16 */
     mov.l @r3,r2
     add r2,r1
@@ -60,6 +69,61 @@ _sat_pc_sample_isr_slave:
     bf .Lrearm                  /* at 0xFFFF it stays there */
     bra .Lrearm
     mov.w r2,@r1
+
+/* The zoom (r2 = zoom_count): is the block one of zoom_block[0, zoom_count)? */
+.Lzoom:
+    mov r3,r1
+    add #44,r1                  /* zoom_block */
+.Lfind:
+    mov.w @r1+,r0
+    extu.w r0,r0
+    cmp/eq r5,r0
+    bt .Lfound
+    dt r2
+    bf .Lfind
+    bra .Lrearm
+    nop
+
+/* r1 is two bytes past the match: k = (r1 - r3 - 46) / 2. The fine index is
+ * (k << d) + ((offset >> zoom_shift) & ((1 << d) - 1)), d = shift - zoom_shift,
+ * which sat_pc_sample_zoom keeps at least 1. */
+.Lfound:
+    sub r3,r1
+    add #-46,r1
+    shlr r1                     /* k */
+    mov.l @(40,r3),r2           /* zoom_shift, at least 1 */
+.Lfine:
+    dt r2
+    bf/s .Lfine
+    shlr r4                     /* offset >> zoom_shift */
+    mov.l @(12,r3),r2
+    mov.l @(40,r3),r0
+    sub r0,r2                   /* d */
+    mov #1,r5
+.Lbits:
+    shll r5
+    dt r2
+    bf/s .Lbits
+    shll r1                     /* k << d */
+    add #-1,r5
+    and r5,r4
+    add r4,r1                   /* the fine index */
+    add r1,r1                   /* a u16 */
+    mov.l @(32,r3),r2           /* zoom */
+    add r2,r1
+    mov.w @r1,r2
+    extu.w r2,r2
+    add #1,r2
+    mov r2,r0
+    shlr16 r0
+    tst r0,r0
+    bf .Lzoomed                 /* at 0xFFFF it stays there */
+    mov.w r2,@r1
+.Lzoomed:
+    mov.l @(60,r3),r2
+    add #1,r2
+    bra .Lrearm
+    mov.l r2,@(60,r3)           /* zoom_hits */
 
 .Loutside:
     mov.l @(20,r3),r2
@@ -78,6 +142,8 @@ _sat_pc_sample_isr_slave:
     mov.w .Lwtcsr_key,r2
     or r2,r0
     mov.w r0,@r1                /* WTCSR with OVF 0 */
+    mov.l @r15+,r5
+    mov.l @r15+,r4
     mov.l @r15+,r3
     mov.l @r15+,r2
     mov.l @r15+,r1
