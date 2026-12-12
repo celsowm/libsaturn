@@ -9,6 +9,13 @@ The version is defined once, in the `VERSION` file.
 
 ## [Unreleased]
 
+- `saturn/gte.h`: bit-exact PlayStation GTE rotation product for PS1 ports. `sat_gte_mul_rot` gives
+  sat16(floor(a·b/4096)) per entry, as MVMVA with sf=1 and lm=0 does, with any aliasing. `sat_gte_mul_rot_c` is
+  the definition and builds anywhere. On the SH-2, `sat_gte_mul_rot_sh2` is an unrolled MAC.W routine with
+  out-of-line saturation; it touches only r0 to r7 and MAC, so assembly can call it with r8 to r14 live. Checked
+  by `tests/host/test_gte.cpp` against 64-bit arithmetic, and in Ymir against the C on about 300,000 products
+  from a game.
+
 - `saturn/timeline.h`: header-only frame timeline for the Master, the Slave and the SCU DSP on one time axis, with
   `examples/timeline_demo` and `docs/FRAME_TIMELINE.md`. Checked on the host, in Ymir and once on a console.
 - Fixed broken sound on real hardware (movies, streams and samples): `sat_dma_copy` and the library's Sound RAM
