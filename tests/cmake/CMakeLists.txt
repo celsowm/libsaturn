@@ -69,6 +69,10 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}"
                 "${PROJECT_SOURCE_DIR}/tests/tools/test_library_source_manifest.py"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    if(NOT LIBSATURN_BUILD_RUNTIME)
+        add_test(NAME libc_string
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/tools/test_libc_string.py")
+    endif()
     if(LIBSATURN_BUILD_RUNTIME)
         add_test(NAME makefile_flag_parity
             COMMAND "${Python3_EXECUTABLE}"

@@ -112,6 +112,8 @@ if(LIBSATURN_BUILD_RUNTIME)
         PUBLIC
             "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
             "$<INSTALL_INTERFACE:include>"
+            "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/libc>"
+            "$<INSTALL_INTERFACE:include/libc>"
         PRIVATE
             # Runtime sources include each other as "src/<subsystem>/...".
             "${CMAKE_CURRENT_SOURCE_DIR}")

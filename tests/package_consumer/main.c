@@ -5,6 +5,7 @@
  * startup objects survive the link. It uses the public umbrella header and
  * nothing from the repository tree. */
 #include <saturn/saturn.h>
+#include <string.h>
 #include <saturn/int_math.h>
 #include <saturn/fx_compositor.h>
 #include <saturn/profile.h>
@@ -23,6 +24,13 @@
 #endif
 
 int main(void) {
+    char text[16];
+    char *(*volatile copy)(char *, const char *) = strcpy;
+    size_t (*volatile length)(const char *) = strlen;
+    if (copy(text, "Saturn") != text || length(text) != 6 ||
+        memmove(text + 1, text, 7) != text + 1 || strcmp(text, "SSaturn") != 0) {
+        for (;;) {}
+    }
     sat_pad_state_t pad;
     sat_profile_t profile;
     sat_profile_counter_t counters[1];

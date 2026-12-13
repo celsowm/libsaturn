@@ -1,6 +1,5 @@
 #include <stdint.h>
 #include <stddef.h>
-#include "src/core/memory/bytes.h"
 
 /* Minimal definitions to avoid pulling in sys/stat.h and sys/types.h
    which may not exist in bare-metal toolchains. */
@@ -14,22 +13,6 @@ int errno;
 struct stat {
     unsigned short st_mode;
 };
-
-void *memcpy(void *dest, const void *src, size_t n) {
-    return saturn_copy_bytes(dest,src,n);
-}
-
-void *memset(void *dest, int c, size_t n) {
-    return saturn_fill_bytes(dest,c,n);
-}
-
-int strcmp(const char *s1, const char *s2) {
-    while (*s1 != '\0' && *s1 == *s2) {
-        ++s1;
-        ++s2;
-    }
-    return (int)(unsigned char)*s1 - (int)(unsigned char)*s2;
-}
 
 void _exit(int status) {
     (void)status;

@@ -16,6 +16,7 @@ set(LIBSATURN_CORE_SOURCES
     src/core/math2d/api.cpp
     src/core/math3d/api.cpp
     src/core/math3d/gte_rotation_sh2.s
+    src/core/libc/string.c
     src/core/memory/api.cpp
     src/core/parallel/api.cpp
     src/core/parallel/executor.cpp
