@@ -26,6 +26,9 @@ MODEL_AMBIENT            := 0.35
 MODEL_DIFFUSE            := 0.75
 MODEL_QUALITY            := balanced
 MODEL_ANIMATION          := all
-MODEL_ANIMATION_FPS      := source
+# Keep the authored mesh and playback duration but bake fewer pose samples.
+# Source-rate poses require 300660 bytes, above the 256 KiB profile cap.
+# The runtime advances animation by elapsed video time, not render frames.
+MODEL_ANIMATION_FPS      := 15
 EXAMPLE_ASSETS           := $(MODEL_OUT_PREFIX).c
 EXAMPLE_HEADERS          := $(MODEL_OUT_PREFIX).h
