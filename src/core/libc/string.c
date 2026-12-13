@@ -1,11 +1,12 @@
-#include <string.h>
-#include <stdint.h>
-#include "src/core/memory/bytes.h"
-
-/* A libc primitive must never be rewritten as a call to itself. */
+/* Apply this to the inline memory kernels too, before including them.
+ * A libc primitive must never be rewritten as a call to itself. */
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize ("no-tree-loop-distribute-patterns")
 #endif
+
+#include <string.h>
+#include <stdint.h>
+#include "src/core/memory/bytes.h"
 
 void *memcpy(void *dest, const void *src, size_t n) {
     return saturn_copy_bytes(dest, src, n);

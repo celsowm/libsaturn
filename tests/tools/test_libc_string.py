@@ -17,6 +17,7 @@ NAMES = ("memcpy memmove memset memcmp memchr strlen strnlen strcpy strncpy "
 
 def run():
     cc = shlex.split(os.environ.get("HOST_CC", "gcc"))
+    cxx = shlex.split(os.environ.get("HOST_CXX", "g++"))
     with tempfile.TemporaryDirectory() as tmp:
         obj = Path(tmp) / "string.o"
         exe = Path(tmp) / "test_string"
@@ -28,6 +29,10 @@ def run():
         subprocess.run(cc + flags + ["tests/libc/test_string.c", str(obj), "-o", str(exe)],
                        cwd=ROOT, check=True)
         subprocess.run([str(exe)], check=True)
+        subprocess.run(cxx + ["-std=c++20", "-ffreestanding", "-fno-builtin",
+                              "-Wall", "-Wextra", "-Werror", "-Iinclude/libc",
+                              "-fsyntax-only", "tests/libc/test_string_header.cpp"],
+                       cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

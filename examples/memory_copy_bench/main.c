@@ -2,13 +2,13 @@
  * five local FRT intervals per case, guards checked outside timed work. */
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "saturn/app.h"
 #include "saturn/time.h"
 #include "saturn/color.h"
 #include "saturn/font.h"
 #include "example_util.h"
 
-extern void* memcpy(void*,const void*,size_t);
 typedef void* (*copy_fn_t)(void*,const void*,size_t);
 static copy_fn_t volatile copy_function=memcpy;
 enum { BUFFER=736, CASES=512, ROUNDS=5 };

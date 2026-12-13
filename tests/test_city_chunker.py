@@ -640,8 +640,11 @@ class CrossLanguageTests(unittest.TestCase):
             self.assertEqual(run.code, 0, run.stderr)
             exe = Path(tmp) / "test_city_walk.exe"
             build = subprocess.run(
-                [gxx, "-std=c++20", "-O1", "-I" + str(REPO / "include"), "-I" + str(REPO),
-                 str(REPO / "tests" / "host" / "test_city_walk.cpp"), "-o", str(exe)],
+                [gxx, "-std=c++20", "-O1", "-I" + str(REPO / "include"), "-iquote", str(REPO),
+                 str(REPO / "tests" / "host" / "test_city_walk.cpp"),
+                 "-x", "c++", str(REPO / "examples" / "city_walk" / "world_lod.c"),
+                 str(REPO / "src" / "graphics" / "3d" / "scene" / "world_lod.cpp"),
+                 "-o", str(exe)],
                 capture_output=True, text=True, env=env)
             self.assertEqual(build.returncode, 0, build.stderr)
             result = subprocess.run([str(exe), str(run.bin)], capture_output=True, text=True, env=env)
