@@ -9,6 +9,10 @@ The version is defined once, in the `VERSION` file.
 
 ## [Unreleased]
 
+- `saturn/insnbench.h`: instruction costs on the console itself, one kind at a time (`nop`, `add`, `muls.w`,
+  `mac.w`/`mac.l`, loads, stores, taken and untaken branches, `jsr`+`rts`), on whichever CPU calls it, with the
+  loop frame measured apart so it can be taken out. Run it on the Master and on the Slave on real hardware and show
+  the numbers, as `saturn/membench.h` does for memory. Checked in Ymir (its cycle counts) on both CPUs.
 - `saturn/gte.h`: bit-exact PlayStation GTE rotation product for PS1 ports. `sat_gte_mul_rot` gives
   sat16(floor(a·b/4096)) per entry, as MVMVA with sf=1 and lm=0 does, with any aliasing. `sat_gte_mul_rot_c` is
   the definition and builds anywhere. On the SH-2, `sat_gte_mul_rot_sh2` is an unrolled MAC.W routine with
