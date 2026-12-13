@@ -12,9 +12,11 @@ CFLAGS += -DDINO_BENCH_PAUSED=$(DINO_BENCH_PAUSED)
 # 1 = credit line only, no counters or help (for video capture).
 DINO_SHOWCASE_HUD ?= 0
 CFLAGS += -DDINO_SHOWCASE_HUD=$(DINO_SHOWCASE_HUD)
-# Qualified native-memory placement; zero retains each independent Low control.
+# Preserve fast material programs, but place texture descriptors in Low RAM
+# by default to retain the Master stack reservation. The independent High
+# placement remains available for memory-qualified performance experiments.
 DINO_HIGH_MATERIAL_PROGRAMS ?= 1
-DINO_HIGH_TEXTURE_DESCRIPTORS ?= 1
+DINO_HIGH_TEXTURE_DESCRIPTORS ?= 0
 CFLAGS += -DDINO_HIGH_MATERIAL_PROGRAMS=$(DINO_HIGH_MATERIAL_PROGRAMS) \
     -DDINO_HIGH_TEXTURE_DESCRIPTORS=$(DINO_HIGH_TEXTURE_DESCRIPTORS)
 # dino_demo animated T-Rex viewer.

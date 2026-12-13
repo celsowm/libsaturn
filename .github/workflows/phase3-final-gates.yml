@@ -150,7 +150,7 @@ jobs:
           fi
           status=$?
           set -e
-          first_error="$(grep -m1 -E 'fatal error:|undefined reference|collect2: error|make(\\[[0-9]+\\])?: \\*\\*\\*|region .*overflowed by|will not fit in region|^([^[:space:]]+:[0-9]+(:[0-9]+)?: )?error:' examples-all.log || true)"
+          first_error="$(grep -m1 -E 'fatal error:|undefined reference|collect2: error|make(\\[[0-9]+\\])?: \\*\\*\\*|region .*overflowed by|will not fit in region|Work RAM (High|Low):|^([^[:space:]]+:[0-9]+(:[0-9]+)?: )?error:' examples-all.log || true)"
           if [ -z "$first_error" ] && [ "$status" -ne 0 ]; then
             first_error="examples-all failed; see examples-all.log"
           fi
@@ -160,12 +160,18 @@ jobs:
           # still emits a partial .map with the actual WRAMH/WRAML owners.
           # Never silence the failing cross-build gate or invent extra RAM.
           if [ "$status" -ne 0 ]; then
+            failed_example="$(sed -n 's/^\[build\] //p' examples-all.log | tail -n 1)"
             {
+              echo "### Last attempted example: ${failed_example:-unknown}"
               echo '### Per-object Saturn section sizes (bytes)'
-              sh2eb-elf-size -A build/generated/infinite_explorer/*.o build/examples/infinite_explorer/main.o build/libsaturn.a 2>&1 || true
-              echo '### Largest named source allocations (bytes)'
-              sh2eb-elf-nm --print-size --size-sort --radix=d build/generated/infinite_explorer/*.o build/examples/infinite_explorer/main.o build/libsaturn.a 2>&1 | tail -n 100 || true
-            } > memory-diagnostics.txt
+              if [[ "$failed_example" =~ ^[a-zA-Z0-9_]+$ ]] && [ -d "build/objects/examples/$failed_example" ]; then
+                find "build/objects/examples/$failed_example" -type f -name '*.o' -print0 | xargs -0 -r sh2eb-elf-size -A || true
+                echo '### Largest example symbols (bytes)'
+                find "build/objects/examples/$failed_example" -type f -name '*.o' -print0 | xargs -0 -r sh2eb-elf-nm -S --size-sort --radix=d | sort -k2,2n | tail -n 80 || true
+              fi
+              echo '### Linker maps'
+              find build/variants -name '*.map' -print 2>/dev/null || true
+            } > memory-diagnostics.txt 2>&1
             echo '### Memory diagnostics' >> "$GITHUB_STEP_SUMMARY"
             echo 'See memory-diagnostics.txt and the partial linker map in the cross-build artifact.' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -176,7 +182,7 @@ jobs:
             escaped="${escaped//$'\n'/'%0A'}"
             echo "::error title=Saturn examples-all failed::$escaped"
             echo '### First Saturn cross-build failure' >> "$GITHUB_STEP_SUMMARY"
-            grep -m5 -E 'fatal error:|undefined reference|collect2: error|make(\\[[0-9]+\\])?: \\*\\*\\*|region .*overflowed by|will not fit in region|^([^[:space:]]+:[0-9]+(:[0-9]+)?: )?error:' examples-all.log >> "$GITHUB_STEP_SUMMARY" || true
+            grep -m5 -E 'fatal error:|undefined reference|collect2: error|make(\\[[0-9]+\\])?: \\*\\*\\*|region .*overflowed by|will not fit in region|Work RAM (High|Low):|^([^[:space:]]+:[0-9]+(:[0-9]+)?: )?error:' examples-all.log >> "$GITHUB_STEP_SUMMARY" || true
           fi
 
       - name: Preserve Saturn cross-build diagnostics
@@ -188,7 +194,7 @@ jobs:
             examples-all.log
             first-failure.txt
             memory-diagnostics.txt
-            build/infinite_explorer.map
+            build/variants/**/*.map
           if-no-files-found: error
           retention-days: 7
 
