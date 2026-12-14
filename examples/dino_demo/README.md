@@ -272,7 +272,7 @@ The material-program and texture-descriptor placement experiment retains all
 four High/Low combinations. Common sort keys/order and Slave projection
 scratch now reside in Low RAM for every variant; the pose buffers and Master
 projection remain in High RAM. For the original-surface mesh this relocates
-25,438 bytes of scratch before alignment, without changing buffer capacities,
+25,442 bytes of scratch before alignment, without changing buffer capacities,
 asset density or the 16 KiB Master stack reservation. The independent table
 placement flags are unchanged. Re-measure performance on this common
 baseline rather than comparing its timings directly to older placements.
