@@ -1009,6 +1009,35 @@ sat_result_t push_projected_sprite(const sat_quad2_t& quad,
     return SAT_OK;
 }
 
+sat_result_t push_color_bank_probe(const sat_quad2_t& quad,
+    const sat_vdp1_texture_t& pattern, const sat_vdp2_palette_range_t& range,
+    uint16_t flags, bool profile_ok) {
+    if (!g_cmd_buffer) return SAT_ERR_NOT_INITIALIZED;
+    if (!pattern.valid || pattern.format != SAT_VDP1_TEXTURE_INDEXED8)
+        return SAT_ERR_INVALID_ARG;
+    SAT_TRY(saturn::core::validate_indexed8_texture_dims(pattern.width, pattern.height));
+    ColorBankWords words{};
+    SAT_TRY(encode_color_bank(range, flags,
+        profile_ok && !framebuffer_8bpp() && !g_double_interlace, &words));
+    SAT_TRY(check_texture_indexed8_update(pattern.srca, pattern.width,
+        pattern.height, pattern.width));
+    if (command_slot_unavailable()) return SAT_ERR_CAPACITY;
+    Command& cmd = g_cmd_buffer[g_cmd_count++];
+    cmd.ctrl = static_cast<uint16_t>(saturn::core::kVdp1CmdDistortedSprite |
+        saturn::core::compose_sprite_dir(flags));
+    cmd.link = 0u;
+    cmd.pmod = words.pmod;
+    cmd.colr = words.colr;
+    cmd.srca = pattern.srca;
+    cmd.size = static_cast<uint16_t>(((pattern.width / 8u) << 8u) | pattern.height);
+    cmd.xa = quad.x[0]; cmd.ya = quad.y[0];
+    cmd.xb = quad.x[1]; cmd.yb = quad.y[1];
+    cmd.xc = quad.x[2]; cmd.yc = quad.y[2];
+    cmd.xd = quad.x[3]; cmd.yd = quad.y[3];
+    cmd.grda = 0u; cmd.pad = 0u;
+    return SAT_OK;
+}
+
 sat_result_t push_distorted_sprite(const DistortedSpriteRequest& req) {
     if (g_cmd_buffer == nullptr) {
         return SAT_ERR_NOT_INITIALIZED;

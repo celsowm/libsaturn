@@ -51,6 +51,9 @@ void set_sprite_fb8(bool on);
 /* Sprites are 8 bit palette codes on one CRAM bank (hi-res or the rotation framebuffer). */
 bool sprite_8bit();
 uint16_t sprite_type_bits();
+/* Read the owned register shadows, never read write-only VDP2 registers.
+ * Narrow static color-bank probe only; does not claim or change the profile. */
+bool color_bank_probe_profile();
 /* The 256-colour CRAM bank hi-res sprite codes index (CRAOFB SPCAOS). */
 void set_sprite_palette_bank(uint8_t bank);
 /* The CRAM bank (0-7) of screen 0-5 (sat_vdp2_screen_t); replayed by commit_layers(). */

@@ -44,3 +44,27 @@ address this before dynamic palette reuse. No CRAM writes are added.
 - The new host tests cover aligned first fit, fragmentation/reuse,
   invalid alignment, full capacity and transaction rollback. CI is
   required before merge; no hardware measurements are claimed.
+
+## P1 raw probe implementation
+
+The private `encode_color_bank` and `push_color_bank_probe` now emit
+real distorted-sprite commands from existing resident 8bpp patterns.
+The existing public texture descriptor and compiled scene paths are not
+extended yet. The probe checks the VDP2 owner's register shadows and
+refuses incompatible profiles, 8bpp and double interlace, unsupported
+effects, misalignment, and nonresident source geometry. The caller
+retains the palette and pattern; no implicit hardware mode changes.
+
+VDP2 manual p14_10 identifies dot code 0x7FE as a normal shadow in
+Type 0. The final 64/128-code block is therefore refused in the
+opaque probe, even though the generic CRAM allocator can reserve it.
+Usable full banks under these constraints are at most 27/13 before
+other allocations and the eight-slot transaction ledger. Do not
+advertise 28/14 visible banks without addressing the reserved code.
+
+The procedural example `bump_bank_probe` uses two byte patterns and
+four static palette ranges, with index zero holes and maximum indices.
+It does not update live CRAM or establish safe dynamic presentation.
+Host tests assert native command words, unchanged source address,
+refusal without consuming a command, and the special final bank.
+Emulator captures and physical hardware checks are still outstanding.

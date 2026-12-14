@@ -607,6 +607,13 @@ uint16_t sprite_type_bits() {
     return g_palette_priorities ? compose::palette_sprite_spctl(g_palette_cc, g_palette_window) : 0x0020u;
 }
 
+bool color_bank_probe_profile() {
+    return !sprite_8bit() && sprite_type_bits() == 0x0020u &&
+        cram_mode() == 1u && (g_cram_banks.craofb & 0x0070u) == 0u &&
+        (ccctl_value() & compose::kCcctlSprite) == 0u &&
+        ((prisa_value() >> 8u) & 7u) != 0u;
+}
+
 void set_sprite_palette_color_calc(const uint8_t* ratio) {
     g_palette_cc = ratio != nullptr;
     if (g_palette_cc) {
