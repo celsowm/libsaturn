@@ -13,10 +13,14 @@ int32_t max32(int32_t a, int32_t b) { return a > b ? a : b; }
 
 int32_t clamp_to(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-/* floor(v / step) * step for a positive step. */
+/* Nearest multiple of a positive step, with ties toward positive infinity.
+ * Rounding down can put the camera almost a whole step from the centre at
+ * negative coordinates. Successively coarser rings can then all end at the
+ * same boundary ahead of the camera and leave a hole in the water. */
 int32_t snap(int32_t v, int32_t step) {
-    int32_t q = v / step;
-    if (v % step < 0) --q;
+    const int32_t biased = v + step / 2;
+    int32_t q = biased / step;
+    if (biased % step < 0) --q;
     return q * step;
 }
 

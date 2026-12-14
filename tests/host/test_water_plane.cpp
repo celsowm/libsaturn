@@ -88,9 +88,10 @@ void no_overlap_and_no_gap() {
     c.cells = 4; c.rings = 3;
     const sat_fx16_t cam_x = 3 * one + 11, cam_z = 9 * one;
     assert(sat_water_plane_build(&plane, &c, cam_x, cam_z) == SAT_OK);
-    // The last ring is snapped to 2 * 8 units and covers 4 cells of 8 units each side.
+    // The last ring rounds to 2 * 8 units and covers 4 cells of 8 units each side.
     const int64_t size = static_cast<int64_t>(c.cell) << 2, step = 16 * static_cast<int64_t>(one);
-    const int64_t centre_x = (cam_x / step) * step, centre_z = (cam_z / step) * step;
+    const int64_t centre_x = ((cam_x + step / 2) / step) * step;
+    const int64_t centre_z = ((cam_z + step / 2) / step) * step;
     const int64_t half = size * 2;
     for (int64_t z = centre_z - half; z < centre_z + half; z += one / 2 + 1) {
         for (int64_t x = centre_x - half; x < centre_x + half; x += one / 2 + 3) {
@@ -129,9 +130,25 @@ void snapping_keeps_vertices_still() {
             assert(a.ring[k].vertices[v].x % size == 0 && a.ring[k].vertices[v].z % size == 0);
         }
     }
-    // Negative coordinates snap down (to -2 * cell), not toward zero.
+    // Negative coordinates round to the nearest grid line, not always down:
+    // the camera remains within one cell of every ring's centre.
     assert(sat_water_plane_build(&a, &c, -one / 4, -one / 4) == SAT_OK);
-    assert(a.ring[0].vertices[4 * 9 + 4].x == -2 * c.cell && a.ring[0].vertices[4 * 9 + 4].z == -2 * c.cell);
+    assert(a.ring[0].vertices[4 * 9 + 4].x == 0 && a.ring[0].vertices[4 * 9 + 4].z == 0);
+}
+
+void negative_camera_stays_inside_every_ring() {
+    static sat_water_plane_t plane;
+    sat_water_plane_config_t c = base();
+    c.cells = 4;
+    const sat_fx16_t camera_x = -one / 4, camera_z = -one / 4;
+    assert(sat_water_plane_build(&plane, &c, camera_x, camera_z) == SAT_OK);
+    for (unsigned k = 0; k < c.rings; ++k) {
+        const auto& ring = plane.ring[k];
+        const sat_vec3_t& centre = ring.vertices[2 * 5 + 2];
+        const int32_t cell = c.cell << k;
+        assert(centre.x - camera_x <= cell && camera_x - centre.x <= cell);
+        assert(centre.z - camera_z <= cell && camera_z - centre.z <= cell);
+    }
 }
 
 void region_clamps_and_drops() {
@@ -259,6 +276,7 @@ int main() {
     rings_tile_the_outer_square();
     no_overlap_and_no_gap();
     snapping_keeps_vertices_still();
+    negative_camera_stays_inside_every_ring();
     region_clamps_and_drops();
     winding_flips_underneath();
     wobble_fades_to_flat_at_the_ring_edge();

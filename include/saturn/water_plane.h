@@ -18,8 +18,9 @@ extern "C" {
  * already covers the water.
  *
  * Ring k has cells x cells quads of size cell * 2^k, centred on the camera
- * position snapped to twice that size, so vertices stay put while the camera
- * moves. Cells wholly inside the next-finer ring are left out. Vertices are
+ * position rounded to the nearest twice-that-size grid line, so its centre
+ * is never more than one cell away and vertices stay put while it moves.
+ * Cells wholly inside the next-finer ring are left out. Vertices are
  * clamped to the region rectangle, and cells that collapse are dropped. */
 #define SAT_WATER_PLANE_RINGS_MAX 4u
 #define SAT_WATER_PLANE_CELLS_MAX 8u
