@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <initializer_list>
 
 #include "saturn/vdp2_alloc.h"
 
@@ -96,13 +97,51 @@ static void test_usage_reports_bank_counts(void) {
     ASSERT_EQ(usage.refusals, 0u);
 }
 
+static void test_aligned_banks(void) {
+    sat_vdp2_palette_reset();
+    sat_vdp2_palette_range_t raw{}, a{}, b{}, r{};
+    ASSERT_EQ(sat_vdp2_palette_reserve(1u, &raw), SAT_OK);
+    ASSERT_EQ(sat_vdp2_palette_reserve_aligned(64u, 64u, &a), SAT_OK);
+    ASSERT_EQ(a.bank, 1u); ASSERT_EQ(a.code, 64u);
+    ASSERT_EQ(sat_vdp2_palette_reserve_aligned(128u, 128u, &b), SAT_OK);
+    ASSERT_EQ(b.bank, 1u); ASSERT_EQ(b.code, 128u);
+    ASSERT_EQ(sat_vdp2_palette_reserve_aligned(64u, 64u, &r), SAT_OK);
+    ASSERT_EQ(r.bank, 2u); ASSERT_EQ(r.code, 0u);
+    ASSERT_EQ(sat_vdp2_palette_free(a), SAT_OK);
+    ASSERT_EQ(sat_vdp2_palette_reserve_aligned(64u, 64u, &a), SAT_OK);
+    ASSERT_EQ(a.bank, 1u); ASSERT_EQ(a.code, 64u);
+    ASSERT_EQ(sat_vdp2_palette_reserve_aligned(1u, 0u, &r), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(sat_vdp2_palette_reserve_aligned(1u, 3u, &r), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(sat_vdp2_palette_reserve_aligned(1u, 512u, &r), SAT_ERR_INVALID_ARG);
+    sat_vdp2_palette_usage_t u{};
+    sat_vdp2_palette_usage(&u);
+    ASSERT_EQ(u.used_codes[1], 193u);
+    ASSERT_EQ(u.used_codes[2], 64u);
+}
+
+static void test_aligned_capacity(void) {
+    for (uint16_t count : {64u, 128u}) {
+        sat_vdp2_palette_reset();
+        sat_vdp2_palette_range_t r{};
+        for (uint16_t i = 0; i < 1792u / count; ++i) {
+            ASSERT_EQ(sat_vdp2_palette_reserve_aligned(count, count, &r), SAT_OK);
+            ASSERT_EQ(r.bank, 1u + i / (256u / count));
+            ASSERT_EQ(r.code, (i % (256u / count)) * count);
+        }
+        ASSERT_EQ(sat_vdp2_palette_reserve_aligned(count, count, &r), SAT_ERR_CAPACITY);
+        ASSERT_EQ(r.bank, 0u);
+    }
+}
+
 int main() {
+    test_aligned_banks();
+    test_aligned_capacity();
     test_reserve_returns_first_bank_with_room();
     test_reserve_rotates_to_next_bank_when_full();
     test_reserve_skips_bank_zero();
     test_invalid_count_rejected();
     test_free_reuses_the_lowest_range();
     test_usage_reports_bank_counts();
-    printf("PASS: test_vdp2_palette_alloc.cpp (6 tests)\n");
+    printf("PASS: test_vdp2_palette_alloc.cpp (8 tests)\n");
     return 0;
 }

@@ -93,6 +93,13 @@ typedef struct sat_vdp2_palette_range {
 sat_result_t sat_vdp2_palette_reserve(uint16_t count,
                                        sat_vdp2_palette_range_t* out);
 
+/* Like reserve, but the starting code must be a multiple of alignment_codes
+ * (power of two, 1..256). Count and alignment are in color codes, not bytes.
+ * Does not cross a bank or claim bank 0. Invalid requests change no allocation. */
+sat_result_t sat_vdp2_palette_reserve_aligned(uint16_t count,
+                                              uint16_t alignment_codes,
+                                              sat_vdp2_palette_range_t* out);
+
 /* Release a previously reserved range. The whole range becomes free
  * at once; partial frees are not supported because every caller
  * uploads the whole block in one sat_vdp2_palette_upload() call.
@@ -201,6 +208,11 @@ sat_result_t sat_vdp2_plan_reserve_at(sat_vdp2_reserve_kind_t kind, uint32_t bas
  * when the palette ledger or the CRAM banks are full. */
 sat_result_t sat_vdp2_plan_palette_reserve(uint16_t count,
                                             sat_vdp2_palette_range_t* out);
+
+/* Aligned variant of plan_palette_reserve; uses the same ledger and rollback. */
+sat_result_t sat_vdp2_plan_palette_reserve_aligned(uint16_t count,
+                                                   uint16_t alignment_codes,
+                                                   sat_vdp2_palette_range_t* out);
 
 /* Releases one committed palette range. Refused with SAT_ERR_BUSY while a
  * transaction is open (rollback would otherwise resurrect the range) and
