@@ -1,0 +1,49 @@
+name: Native bump bank probe
+
+on:
+  pull_request:
+    paths:
+      - "src/hal/vdp1/**"
+      - "src/hal/vdp2/**"
+      - "include/saturn/vdp1*.h"
+      - "include/saturn/vdp2*.h"
+      - "examples/bump_bank_probe/**"
+      - "tests/host/test_vdp1_logic.cpp"
+      - "tests/host/test_vdp1_banks.cpp"
+      - "tests/host/test_vdp2_palette_alloc.cpp"
+      - "tests/host/test_vdp2_plan_api.cpp"
+      - ".github/workflows/bump-bank-probe.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/hal/vdp1/**"
+      - "src/hal/vdp2/**"
+      - "examples/bump_bank_probe/**"
+      - ".github/workflows/bump-bank-probe.yml"
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Command encoding, bank ownership and palette allocation
+        run: |
+          make -j3 build/tests/test_vdp1_logic build/tests/test_vdp1_banks build/tests/test_vdp2_palette_alloc build/tests/test_vdp2_plan_api
+          ./build/tests/test_vdp1_logic
+          ./build/tests/test_vdp1_banks
+          ./build/tests/test_vdp2_palette_alloc
+          ./build/tests/test_vdp2_plan_api
+      - uses: ./.github/actions/saturn-toolchain
+      - name: Build native static palette probe
+        run: make all EXAMPLE=bump_bank_probe -j3
+      - name: Retain native probe image and map
+        uses: actions/upload-artifact@v4
+        with:
+          name: bump-bank-probe
+          path: |
+            build/bump_bank_probe.elf
+            build/bump_bank_probe.map
+            build/bump_bank_probe.bin
+            build/bump_bank_probe.cue
+          if-no-files-found: error

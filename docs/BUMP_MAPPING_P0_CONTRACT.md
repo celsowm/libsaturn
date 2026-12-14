@@ -52,7 +52,7 @@ real distorted-sprite commands from existing resident 8bpp patterns.
 The existing public texture descriptor and compiled scene paths are not
 extended yet. The probe checks the VDP2 owner's register shadows and
 refuses incompatible profiles, 8bpp and double interlace, unsupported
-effects, misalignment, and nonresident source geometry. The caller
+effects, misalignment, and source geometry outside the existing texture arena high-water check. This does not prove exact allocation ownership or detect stale descriptors; the private probe caller must retain the actual allocation. The caller
 retains the palette and pattern; no implicit hardware mode changes.
 
 VDP2 manual p14_10 identifies dot code 0x7FE as a normal shadow in
@@ -68,3 +68,5 @@ It does not update live CRAM or establish safe dynamic presentation.
 Host tests assert native command words, unchanged source address,
 refusal without consuming a command, and the special final bank.
 Emulator captures and physical hardware checks are still outstanding.
+
+The dedicated Native bump bank probe workflow runs the four relevant host tests and builds the Saturn disc on the PR. Its build artifacts are not emulator or hardware results.
