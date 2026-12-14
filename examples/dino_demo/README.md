@@ -268,6 +268,16 @@ texture VRAM. The 960-density option exceeded the VRAM gate; 720 fit VRAM
 but exceeded High WRAM. Density 540 passes both memory gates while retaining
 the original geometry and the existing 32/20 pose counts on stock RAM.
 
+The material-program and texture-descriptor placement experiment retains all
+four High/Low combinations. Common sort keys/order and Slave projection
+scratch now reside in Low RAM for every variant; the pose buffers and Master
+projection remain in High RAM. For the original-surface mesh this relocates
+25,438 bytes of scratch before alignment, without changing buffer capacities,
+asset density or the 16 KiB Master stack reservation. The independent table
+placement flags are unchanged. Re-measure performance on this common
+baseline rather than comparing its timings directly to older placements.
+The stock-memory linker assertions remain the acceptance gate.
+
 The neutral Ymir capture verifies yaw/pitch `(0, 0)` in guest RAM. The same
 1200-field control sequence completed 467 frames, 467 pose jobs and 934 Slave
 tasks with zero panic, draw overflow, task failures or music errors. The

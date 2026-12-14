@@ -65,13 +65,24 @@ jobs:
       - run: python -m pip install -r tools/requirements-city.txt
       - name: Compile independent Dino table banks with stock-memory and disc checks
         run: |
+          set -euo pipefail
           for programs in 0 1; do
             for textures in 0 1; do
+              echo "::group::Dino programs=$programs textures=$textures"
               make all EXAMPLE=dino_demo DINO_HIGH_MATERIAL_PROGRAMS=$programs \
                 DINO_HIGH_TEXTURE_DESCRIPTORS=$textures DINO_PIPELINE_METRICS=1 \
                 DINO_PROFILE_HUD=1 DINO_BENCH_PAUSED=1 PYTHON="$(command -v python)" -j3
+              echo "::endgroup::"
             done
           done
+      - name: Preserve Dino memory maps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dino-bank-memory-maps
+          path: build/variants/dino_demo/**/*.map
+          if-no-files-found: warn
+          retention-days: 7
   images:
     runs-on: ubuntu-latest
     steps:
