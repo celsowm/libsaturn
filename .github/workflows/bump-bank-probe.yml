@@ -6,6 +6,7 @@ on:
       - "src/graphics/3d/lighting/**"
       - "tests/host/test_bump_kernel.cpp"
       - "tests/host/test_bump_basis.cpp"
+      - "tests/host/test_bump_material.cpp"
       - "tests/host/test_bump_asset.cpp"
       - "tests/tools/test_bump_converter.py"
       - "tools/bump/**"
@@ -25,6 +26,7 @@ on:
       - "src/graphics/3d/lighting/**"
       - "tests/host/test_bump_kernel.cpp"
       - "tests/host/test_bump_basis.cpp"
+      - "tests/host/test_bump_material.cpp"
       - "tests/host/test_bump_asset.cpp"
       - "tests/tools/test_bump_converter.py"
       - "tools/bump/**"
@@ -58,6 +60,12 @@ jobs:
           ./build/tests/test_bump_basis
           g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all -Iinclude -iquote . tests/host/test_bump_basis.cpp -o /tmp/test_bump_basis_ubsan
           /tmp/test_bump_basis_ubsan
+      - name: Material ownership and frame-generation tests
+        run: |
+          make build/tests/test_bump_material
+          ./build/tests/test_bump_material
+          g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all -Iinclude -iquote . tests/host/test_bump_material.cpp -o /tmp/test_bump_material_ubsan
+          /tmp/test_bump_material_ubsan
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
