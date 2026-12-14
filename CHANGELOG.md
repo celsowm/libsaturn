@@ -9,6 +9,17 @@ The version is defined once, in the `VERSION` file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+### Release highlights
+
+- Added the freestanding C99/C11 `<string.h>` runtime and four extensions (`strnlen`, `strtok_r`, `strlcpy`, `strlcat`), available in Makefile builds and installed SDK packages. Includes native differential tests, C++ const-correct overload checks, and SH-2 package consumer linkage. See `docs/FREESTANDING_STRING.md` for the C-locale, error-message and concurrency limitations.
+- Corrected City Walk cross-language test linkage and initial END handling in the VDP1 host model; host test failures now identify the executable.
+- Preserved the stock Saturn memory gates: the basic animation example uses 15 Hz baked poses, and Dino shares a Low WRAM scratch layout across all four material-program/texture-descriptor placements while retaining the Master stack reserve.
+- Qualification: Phase 3 final gates and Cube pipeline bench passed on the same pre-release code, including all four Dino table-placement variants. New string-runtime hardware validation and fresh Dino performance measurements remain pending; no new console performance claim is made.
+
+### Additional changes
+
 - `saturn/insnbench.h`: instruction costs on the console itself, one kind at a time (`nop`, `add`, `muls.w`,
   `mac.w`/`mac.l`, loads, stores, taken and untaken branches, `jsr`+`rts`), on whichever CPU calls it, with the
   loop frame measured apart so it can be taken out. Run it on the Master and on the Slave on real hardware and show

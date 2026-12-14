@@ -260,7 +260,22 @@ void Model::step() {
     }
     if (state == Latency && remaining-- <= 0) {
         const uint32_t root = *reinterpret_cast<volatile uint32_t*>(g_vram);
-        reading = static_cast<int>(((root & 0xFFFFu) * 8u - kRootBytes) / kBankBytes);
+        const uint16_t ctrl = static_cast<uint16_t>(root >> 16u);
+        /* init() publishes an END at VRAM zero until the first real list.
+         * Auto plotting can encounter it on an early field: no bank is
+         * read, COPR points to the root, and the draw ends immediately. */
+        if ((ctrl & 0x8000u) != 0u) {
+            reading = -1;
+            state = Idle;
+            reg(0x10u) = 0x0002u;
+            reg(0x14u) = 0u;
+            ++ended;
+            return;
+        }
+        const uint32_t base = (root & 0xFFFFu) * 8u;
+        assert(ctrl == 0x5000u);
+        assert(base == bank_base(0) || base == bank_base(1));
+        reading = base == bank_base(0) ? 0 : 1;
         std::memcpy(snapshot, g_vram + bank_base(reading), kBankBytes);
         reg(0x10u) = 0u;         /* CEF is cleared when the list starts */
         reg(0x14u) = static_cast<uint16_t>(bank_base(reading) / 8u);   /* COPR follows the commands (4.8) */
@@ -498,6 +513,12 @@ void auto_tests() {
     g_model.reset(0, 40);
     vd::set_register_window(g_regs, poll);
     vd::init(320u, 224u, 0u);
+    /* A field can arrive before the CPU has submitted its first frame.
+     * The root END must finish without touching either command bank. */
+    cpu_work(400u);
+    assert(g_model.started > 0 && g_model.started == g_model.ended);
+    assert(g_model.reading == -1 && g_model.violations == 0);
+    assert(reg(0x14u) == 0u);
     const uint32_t dropped_at_start = vd::frames_dropped();
     uint32_t seed = 777u;
     auto next = [&seed](uint32_t modulus) {

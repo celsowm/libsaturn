@@ -7,9 +7,9 @@
  * The CMake configure step fails if this header disagrees with VERSION. */
 
 #define SATURN_VERSION_MAJOR 0
-#define SATURN_VERSION_MINOR 1
+#define SATURN_VERSION_MINOR 2
 #define SATURN_VERSION_PATCH 0
-#define SATURN_VERSION_STRING "0.1.0"
+#define SATURN_VERSION_STRING "0.2.0"
 
 /* Monotonic integer for preprocessor comparisons: MMmmpp, e.g. 0.1.0 is
  * 100. Minor and patch each take two decimal digits. */

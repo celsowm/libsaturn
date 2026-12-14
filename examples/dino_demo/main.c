@@ -96,7 +96,7 @@
 #define DINO_HIGH_MATERIAL_PROGRAMS 1
 #endif
 #ifndef DINO_HIGH_TEXTURE_DESCRIPTORS
-#define DINO_HIGH_TEXTURE_DESCRIPTORS 1
+#define DINO_HIGH_TEXTURE_DESCRIPTORS 0
 #endif
 #if DINO_PROFILE_HUD && !DINO_PIPELINE_METRICS
 #error "DINO_PROFILE_HUD requires DINO_PIPELINE_METRICS=1"
@@ -154,8 +154,9 @@ _Static_assert(TREX_ANIMATION_COUNT == 2u, "Expected Walk,Roar clips");
 
 /* Frame scratch and upload handles are writable, zero-initialized data.
  * The large face records live in WRAM-L so the baked model tables and
- * program fit in WRAM-H; the arrays every vertex touches every frame stay in
- * the faster WRAM-H. */
+ * program fit in WRAM-H. Keep the pose buffers and Master projection in
+ * High RAM. Sort scratch and Slave projection are always in Low RAM, so
+ * either descriptor/program bank can be placed in High independently. */
 #define DINO_WRAM_L __attribute__((section(".wram_l")))
 #if DINO_HIGH_MATERIAL_PROGRAMS
 #define DINO_PROGRAM_RAM
@@ -189,8 +190,10 @@ static sat_scene3d_face_t g_scene_faces[MODEL_FACE_CAP] DINO_WRAM_L;
 #if DINO_PROJECTED_FACE_QUEUE
 static sat_scene3d_projected_face_t g_projected_faces[MODEL_FACE_CAP] DINO_WRAM_L;
 #endif
-static uint32_t g_scene_keys[MODEL_FACE_CAP];
-static uint16_t g_scene_order[MODEL_FACE_CAP];
+/* Common placement across all four material/texture bank experiments.
+ * This releases 6 bytes per face without changing any capacities. */
+static uint32_t g_scene_keys[MODEL_FACE_CAP] DINO_WRAM_L;
+static uint16_t g_scene_order[MODEL_FACE_CAP] DINO_WRAM_L;
 /* The two halves: mesh views over the shared index table, each with the
  * window of vertices its faces use. The importer orders faces along the
  * body and vertices by first use, so the windows barely overlap and each
@@ -201,11 +204,11 @@ static sat_scene3d_instance_binding_t g_half_binding[2] DINO_WRAM_L;
 static uint16_t g_half_first[2] DINO_WRAM_L;
 /* Slave half: its own projection scratch and prepared-face storage, merged
  * into g_scene after the task completes. */
-static sat_projected_vertex_t g_slave_screen[MODEL_VERTEX_CAP];
+static sat_projected_vertex_t g_slave_screen[MODEL_VERTEX_CAP] DINO_WRAM_L;
 static sat_vec3_t g_master_world[MODEL_VERTEX_CAP] DINO_WRAM_L;
 static sat_vec3_t g_slave_world[MODEL_VERTEX_CAP] DINO_WRAM_L;
 static sat_scene3d_face_t g_slave_faces[SLAVE_FACES] DINO_WRAM_L;
-static uint32_t g_slave_keys[SLAVE_FACES];
+static uint32_t g_slave_keys[SLAVE_FACES] DINO_WRAM_L;
 static sat_scene3d_prepare_item_t g_slave_item DINO_WRAM_L;
 static sat_scene3d_material_programs_t g_material_programs DINO_WRAM_L;
 static sat_scene3d_material_program_t g_material_program_storage[MODEL_TEXTURE_CAP] DINO_PROGRAM_RAM;

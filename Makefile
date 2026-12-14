@@ -871,7 +871,7 @@ test: $(HOST_TEST_BINS)
 	for t in $(HOST_TEST_BINS); do \
 		./$$t; result=$$?; \
 		if [ $$result -eq 77 ]; then skipped=$$((skipped + 1)); \
-		elif [ $$result -ne 0 ]; then fail=1; fi; \
+		elif [ $result -ne 0 ]; then echo "[test] FAILED: $t (exit $result)"; fail=1; fi; \
 	done; \
 	if [ $$fail -ne 0 ]; then echo "[test] FAILED"; exit 1; fi; \
 	if [ $$skipped -eq 0 ]; then echo "[test] all host tests passed"; \
