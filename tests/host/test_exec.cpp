@@ -22,6 +22,7 @@ uint8_t g_image[kStoredSectors * SAT_CD_SECTOR_BYTES] = {};
 alignas(4) uint8_t g_staging[SAT_EXEC_MAX_BYTES] = {};
 logic::Handoff g_handoff = {};
 int g_stops = 0;
+int g_quiet = 0;
 bool g_kept_display = false;
 int g_reads = 0;
 int g_failures_left = 0;     /* reads to fail before succeeding */
@@ -113,6 +114,7 @@ void mount() {
 
 void reset_counters() {
     g_stops = 0;
+    g_quiet = 0;
     g_reads = 0;
     g_failures_left = 0;
     g_fail_always = false;
@@ -145,6 +147,7 @@ namespace saturn::storage::exec {
 void* staging() { return g_staging; }
 logic::Handoff* handoff() { return &g_handoff; }
 sat_cd_block_t* bound_block(const sat_cd_device_t*) { return nullptr; }
+void quiet_for_read() { ++g_quiet; }
 void stop_machine(bool keep_display) { ++g_stops; g_kept_display = keep_display; }
 void start_image(uint32_t bytes) {
     g_started_bytes = bytes;
@@ -267,6 +270,64 @@ static void test_retries_then_resets() {
     (void)sat_exec_arg(nullptr, 0u, nullptr);
 }
 
+struct ExecProgress {
+    int calls = 0;
+    uint32_t last_done = 0u;
+    uint32_t total = 0u;
+    bool monotonic = true;
+    int quiet_at_first = -1;
+    int stops_at_first = -1;
+};
+
+void on_exec_progress(void* context, uint32_t done, uint32_t total) {
+    ExecProgress* p = static_cast<ExecProgress*>(context);
+    if (p->calls == 0) {
+        p->quiet_at_first = g_quiet;
+        p->stops_at_first = g_stops;
+    }
+    if (done < p->last_done) p->monotonic = false;
+    p->last_done = done;
+    p->total = total;
+    ++p->calls;
+}
+
+static void test_progress_reads_before_stopping() {
+    reset_counters();
+    ExecProgress progress;
+    try {
+        (void)sat_exec_keep_display_progress(&g_volume, "GAME.BIN", nullptr, 0u,
+                                             on_exec_progress, &progress);
+        OK(false);
+    } catch (const Started&) {
+    }
+    OK(progress.calls == 7);  /* 200 sectors in 32-sector progress chunks */
+    OK(progress.monotonic && progress.last_done == kGameBytes &&
+       progress.total == kGameBytes);
+    /* The read happens quieted but unstopped, so the callback can draw. */
+    OK(progress.quiet_at_first == 1 && progress.stops_at_first == 0);
+    OK(g_quiet == 1 && g_stops == 1 && g_kept_display &&
+       g_started_bytes == kGameBytes);
+    (void)sat_exec_arg(nullptr, 0u, nullptr);
+
+    /* A context in Work RAM Low is rejected before anything moves. */
+    reset_counters();
+    void* bad = reinterpret_cast<void*>(0x00201000u);
+    OK(sat_exec_keep_display_progress(&g_volume, "0.BIN", nullptr, 0u,
+                                      on_exec_progress, bad) == SAT_ERR_INVALID_ARG);
+    OK(g_quiet == 0 && g_stops == 0 && g_reads == 0);
+
+    /* NULL progress is the plain keep-display path (stop before read). */
+    reset_counters();
+    try {
+        (void)sat_exec_keep_display_progress(&g_volume, "0.BIN", nullptr, 0u,
+                                             nullptr, nullptr);
+        OK(false);
+    } catch (const Started&) {
+    }
+    OK(g_quiet == 0 && g_stops == 1);
+    (void)sat_exec_arg(nullptr, 0u, nullptr);
+}
+
 int main() {
     make_image();
     mount();
@@ -278,6 +339,7 @@ int main() {
     test_keep_display_only_changes_the_stop();
     test_large_image_in_chunks();
     test_retries_then_resets();
+    test_progress_reads_before_stopping();
     std::puts("test_exec: OK");
     return 0;
 }

@@ -51,6 +51,26 @@ sat_result_t sat_exec(sat_cdfs_volume_t* volume, const char* disc_path,
 sat_result_t sat_exec_keep_display(sat_cdfs_volume_t* volume, const char* disc_path,
                                    const void* arg, uint32_t arg_bytes);
 
+/* Reports disc-read progress: bytes read so far of the image total, called
+ * after each read chunk. */
+typedef void (*sat_exec_progress_fn)(void* context, uint32_t done_bytes,
+                                     uint32_t total_bytes);
+
+/* sat_exec_keep_display that reports the read instead of freezing on the
+ * kept picture: the image is read while the machine is still alive
+ * (interrupts masked, Slave SH-2 stopped, VDP1/VDP2 still drawing), calling
+ * `progress` after each chunk, and only then stopped and started. The
+ * callback may present a progress bar (begin/draw/end a VDP1 frame, e.g.
+ * sat_loading_screen_progress) but must not touch Work RAM Low (the staging
+ * area), the CD device, or open a disc stream; `context` must not live in
+ * Work RAM Low either (SAT_ERR_INVALID_ARG). A NULL progress behaves exactly
+ * like sat_exec_keep_display. */
+sat_result_t sat_exec_keep_display_progress(sat_cdfs_volume_t* volume,
+                                            const char* disc_path,
+                                            const void* arg, uint32_t arg_bytes,
+                                            sat_exec_progress_fn progress,
+                                            void* progress_context);
+
 /* The argument the previous program passed to sat_exec. Copies up to
  * `capacity` bytes to `out` (may be NULL with 0 to only ask), stores the full
  * size in *out_bytes (may be NULL) and forgets it, so a later reset does not

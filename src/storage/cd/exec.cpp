@@ -16,10 +16,15 @@ bool outside_staging(const void* p, uint32_t bytes) {
     return !logic::touches_work_ram_low(reinterpret_cast<uintptr_t>(p), bytes);
 }
 
-sat_result_t read_image(const sat_cd_device_t* device, uint32_t lba, uint32_t sectors) {
+sat_result_t read_image(const sat_cd_device_t* device, uint32_t lba, uint32_t sectors,
+                        uint32_t total_bytes, sat_exec_progress_fn progress,
+                        void* progress_context) {
     uint8_t* destination = static_cast<uint8_t*>(exec_hal::staging());
+    uint32_t done_bytes = 0u;
+    /* Finer chunks when progress is reported, so a bar moves smoothly. */
+    const uint32_t chunk_sectors = progress != nullptr ? 32u : kChunkSectors;
     while (sectors != 0u) {
-        const uint32_t count = sectors < kChunkSectors ? sectors : kChunkSectors;
+        const uint32_t count = sectors < chunk_sectors ? sectors : chunk_sectors;
         sat_result_t rc = SAT_ERR_IO;
         for (uint32_t attempt = 0; attempt < kReadAttempts && rc != SAT_OK; ++attempt) {
             rc = sat_cd_read_sectors(device, lba, count, destination);
@@ -28,12 +33,17 @@ sat_result_t read_image(const sat_cd_device_t* device, uint32_t lba, uint32_t se
         lba += count;
         sectors -= count;
         destination += count * logic::kSectorBytes;
+        done_bytes += count * logic::kSectorBytes;
+        if (progress != nullptr)
+            progress(progress_context, done_bytes < total_bytes ? done_bytes : total_bytes,
+                     total_bytes);
     }
     return SAT_OK;
 }
 
 sat_result_t run_program(sat_cdfs_volume_t* volume, const char* disc_path,
-                         const void* arg, uint32_t arg_bytes, bool keep_display) {
+                         const void* arg, uint32_t arg_bytes, bool keep_display,
+                         sat_exec_progress_fn progress, void* progress_context) {
     if (volume == nullptr || disc_path == nullptr || (arg == nullptr && arg_bytes != 0u)) {
         return SAT_ERR_INVALID_ARG;
     }
@@ -44,6 +54,11 @@ sat_result_t run_program(sat_cdfs_volume_t* volume, const char* disc_path,
     sat_cd_block_t* block = exec_hal::bound_block(device);
     if (!outside_staging(volume, sizeof(*volume)) || !outside_staging(device, sizeof(*device)) ||
         (block != nullptr && !outside_staging(block, sizeof(*block)))) {
+        return SAT_ERR_INVALID_ARG;
+    }
+    /* The callback runs while the read overwrites the staging area. */
+    if (progress != nullptr && progress_context != nullptr &&
+        !outside_staging(progress_context, 1u)) {
         return SAT_ERR_INVALID_ARG;
     }
 
@@ -63,8 +78,19 @@ sat_result_t run_program(sat_cdfs_volume_t* volume, const char* disc_path,
 
     /* The argument may sit in Work RAM Low too: seal it before the read. */
     logic::seal(*exec_hal::handoff(), arg, arg_bytes);
-    exec_hal::stop_machine(keep_display);
-    if (read_image(device, lba, sectors) != SAT_OK) exec_hal::reset_machine();
+    if (progress != nullptr) {
+        /* Read while the machine can still draw (interrupts masked, Slave
+         * stopped), so the callback can present progress; stop after. */
+        exec_hal::quiet_for_read();
+        if (read_image(device, lba, sectors, file.size, progress,
+                       progress_context) != SAT_OK)
+            exec_hal::reset_machine();
+        exec_hal::stop_machine(keep_display);
+    } else {
+        exec_hal::stop_machine(keep_display);
+        if (read_image(device, lba, sectors, file.size, nullptr, nullptr) != SAT_OK)
+            exec_hal::reset_machine();
+    }
     exec_hal::start_image(file.size);
 }
 
@@ -72,12 +98,19 @@ sat_result_t run_program(sat_cdfs_volume_t* volume, const char* disc_path,
 
 extern "C" sat_result_t sat_exec(sat_cdfs_volume_t* volume, const char* disc_path,
                                  const void* arg, uint32_t arg_bytes) {
-    return run_program(volume, disc_path, arg, arg_bytes, false);
+    return run_program(volume, disc_path, arg, arg_bytes, false, nullptr, nullptr);
 }
 
 extern "C" sat_result_t sat_exec_keep_display(sat_cdfs_volume_t* volume, const char* disc_path,
                                               const void* arg, uint32_t arg_bytes) {
-    return run_program(volume, disc_path, arg, arg_bytes, true);
+    return run_program(volume, disc_path, arg, arg_bytes, true, nullptr, nullptr);
+}
+
+extern "C" sat_result_t sat_exec_keep_display_progress(
+    sat_cdfs_volume_t* volume, const char* disc_path, const void* arg,
+    uint32_t arg_bytes, sat_exec_progress_fn progress, void* progress_context) {
+    return run_program(volume, disc_path, arg, arg_bytes, true, progress,
+                       progress_context);
 }
 
 extern "C" sat_result_t sat_exec_arg(void* out, uint32_t capacity, uint32_t* out_bytes) {

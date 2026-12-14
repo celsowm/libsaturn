@@ -86,6 +86,11 @@ sat_cd_block_t* bound_block(const sat_cd_device_t* device) {
     return saturn::hal::cd::bound_block(device);
 }
 
+void quiet_for_read() {
+    (void)saturn::hal::sh2::save_and_mask_interrupts();
+    (void)saturn::hal::smpc::slave_off();
+}
+
 void stop_machine(bool keep_display) {
     namespace sh2 = saturn::hal::sh2;
     (void)sh2::save_and_mask_interrupts();

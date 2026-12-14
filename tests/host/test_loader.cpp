@@ -250,6 +250,28 @@ int main() {
     // 6 rects: + frame ring + track + full-width fill; the 200 clamps to 100.
     OK(g_rects == 8 && g_last_rect_width == screen.width);
 
+    // Segmented fill: 20 pips of (200 - 19*2)/20 = 8 px across the width.
+    screen.segments = 20u;
+    screen.fill_alt = 0x1234u;
+    g_rects = 0; g_last_rect_width = 0u;
+    OK(sat_loading_screen_draw_bar(&screen, 50u) == SAT_OK);
+    OK(g_rects == 12 && g_last_rect_width == 8u);  // frame + track + 10 pips
+    OK(sat_loading_screen_draw_bar(&screen, 100u) == SAT_OK);
+    OK(g_rects == 34);  // + frame + track + 20 pips
+    OK(sat_loading_screen_draw_bar(&screen, 0u) == SAT_OK);
+    OK(g_rects == 36);  // + frame + track, no pips
+    screen.segments = 0u;
+
+    // present: hold_frames whole frames (begin/draw/end each), decorate runs
+    // per frame; NULL is rejected; 0 hold still presents one frame.
+    g_frames = 0; g_back = 0; g_rects = 0;
+    OK(sat_loading_screen_present(nullptr, 50u, 3u) == SAT_ERR_INVALID_ARG);
+    OK(g_frames == 0);
+    OK(sat_loading_screen_present(&screen, 50u, 3u) == SAT_OK);
+    OK(g_frames == 3 && g_back == 3 && g_rects == 9 && decorated == 4);
+    OK(sat_loading_screen_present(&screen, 50u, 0u) == SAT_OK);
+    OK(g_frames == 4 && decorated == 5);
+
     std::puts("loader: OK");
     return 0;
 }

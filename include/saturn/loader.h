@@ -78,6 +78,11 @@ typedef struct sat_loading_screen {
      * program can add a logo or a caption to the same VDP1 list. */
     void (*decorate)(void* context);
     void* decorate_context;
+    /* Segmented fill: 0 (default) draws one solid fill rectangle to the
+     * filled width; >= 2 draws that many pips (2 px gaps) across the width,
+     * alternating `fill` and `fill_alt` per pip. */
+    uint16_t segments;
+    uint16_t fill_alt;
 } sat_loading_screen_t;
 
 /* A 200x8 bar centred low on a 320x224 screen, dark blue with a white fill,
@@ -92,6 +97,14 @@ void sat_loading_screen_default(sat_loading_screen_t* screen);
  * helpers in examples/common/example_util.h so the bar math only lives here.
  * Returns SAT_ERR_INVALID_ARG for a NULL screen. */
 sat_result_t sat_loading_screen_draw_bar(const sat_loading_screen_t* screen, uint16_t percent);
+
+/* Presents the bar as `hold_frames` whole frames (begin, bar, decorate,
+ * end, wait for VBlank), outside any open frame. Pacing is by submitted
+ * frames, so the bar stays readable at a steady cadence on emulators where
+ * repeated sat_wait_vblank calls inside one VBlank return immediately.
+ * hold_frames == 0 presents a single frame. */
+sat_result_t sat_loading_screen_present(const sat_loading_screen_t* screen,
+                                        uint16_t percent, uint16_t hold_frames);
 
 void sat_loading_screen_progress(void* context, uint32_t done, uint32_t total);
 

@@ -16,6 +16,9 @@ void* staging();
 logic::Handoff* handoff();
 /* The CD block behind a device bound by sat_cd_block_bind_device, else NULL. */
 sat_cd_block_t* bound_block(const sat_cd_device_t* device);
+/* Interrupts masked and Slave off, everything else still running: the stage
+ * before a progress-reported read, so a callback can still draw. */
+void quiet_for_read();
 /* Interrupts back to the BIOS vectors and masked, Slave off, SCU DMA and DSP
  * stopped, SCSP slots keyed off with the sound CPU off, VDP1 idle and, unless
  * `keep_display`, VDP2 registers cleared with the display off. */
