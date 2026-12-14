@@ -1,6 +1,6 @@
 {
   "name": "libsaturn",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bare-metal game-development library for the Sega Saturn (EXPERIMENTAL port, see docs/VCPKG_FEASIBILITY.md)",
   "homepage": "https://github.com/celsowm/libsaturn",
   "license": "MIT",
