@@ -1,4 +1,5 @@
 #include <cassert>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -17,7 +18,7 @@ static std::vector<uint8_t> fixture() {
         0,255,0,0, 0xC0,0,0,0,0,0,
         0,1,2,1,2,1,2,0};
 }
-static void validate_fixture(const std::vector<uint8_t>& data) {
+static void validate_fixture(std::vector<uint8_t> data) {
     AssetInfo info{};
     Entry e[127]{};
     uint8_t pattern[128]{};
@@ -30,9 +31,10 @@ static void validate_fixture(const std::vector<uint8_t>& data) {
     assert(build_palette(e, info.count, info.capacity, l, palette) == SAT_OK);
     assert(palette[0] == 0);
     // The parser must own a copy, not retain source pointers.
-    auto changed = data;
-    changed[52] = 2;
-    assert(pattern[0] == 0);
+    const auto saved = e[0];
+    std::fill(data.begin(), data.end(), uint8_t(0xFF));
+    assert(pattern[0] == 0 && e[0].r == saved.r &&
+           e[0].normal.x == saved.normal.x);
 }
 static void malformed() {
     auto original = fixture();
@@ -48,9 +50,10 @@ static void malformed() {
     for (size_t length = 0; length < original.size(); ++length)
         refuse({original.begin(), original.begin()+length});
     auto b = original; b.push_back(0); refuse(b);
-    for (unsigned pos : {0u,5u,7u,9u,11u,13u,15u,17u,19u,23u,27u,31u,35u,36u,52u}) {
+    for (unsigned pos : {0u,5u,7u,9u,11u,13u,15u,17u,19u,23u,27u,31u,35u,52u}) {
         b = original; b[pos] = 0xFF; refuse(b);
     }
+    b = original; b[36] = 0x7F; refuse(b); // component outside Q14 unit range
     b = original; b[40] = 0; refuse(b); // zero normal
     b = original; std::memset(b.data()+52,0,8); refuse(b);
     assert(decode_asset(original.data(),original.size(),&info,e,1,pattern,sizeof pattern) == SAT_ERR_CAPACITY);
