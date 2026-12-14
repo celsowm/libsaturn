@@ -5,6 +5,7 @@ on:
     paths:
       - "src/graphics/3d/lighting/**"
       - "tests/host/test_bump_kernel.cpp"
+      - "tests/host/test_bump_basis.cpp"
       - "tests/host/test_bump_asset.cpp"
       - "tests/tools/test_bump_converter.py"
       - "tools/bump/**"
@@ -23,6 +24,7 @@ on:
     paths:
       - "src/graphics/3d/lighting/**"
       - "tests/host/test_bump_kernel.cpp"
+      - "tests/host/test_bump_basis.cpp"
       - "tests/host/test_bump_asset.cpp"
       - "tests/tools/test_bump_converter.py"
       - "tools/bump/**"
@@ -50,6 +52,12 @@ jobs:
           ./build/tests/test_bump_kernel
           g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all -Iinclude -iquote . tests/host/test_bump_kernel.cpp -o /tmp/test_bump_kernel_ubsan
           /tmp/test_bump_kernel_ubsan
+      - name: Tangent basis and light transform oracle
+        run: |
+          make build/tests/test_bump_basis
+          ./build/tests/test_bump_basis
+          g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all -Iinclude -iquote . tests/host/test_bump_basis.cpp -o /tmp/test_bump_basis_ubsan
+          /tmp/test_bump_basis_ubsan
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
