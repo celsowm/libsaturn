@@ -3,6 +3,9 @@ on:
   push:
     paths:
       - 'include/saturn/vdp1_texture_cache.h'
+      - 'include/saturn/texture_cache.h'
+      - 'src/graphics/2d/textures/logical_cache.cpp'
+      - 'tests/host/test_texture_cache.cpp'
       - 'src/graphics/2d/textures/cache.cpp'
       - 'src/hal/vdp1/**'
       - 'tests/host/test_vdp1_texture_cache.cpp'
@@ -12,6 +15,9 @@ on:
   pull_request:
     paths:
       - 'include/saturn/vdp1_texture_cache.h'
+      - 'include/saturn/texture_cache.h'
+      - 'src/graphics/2d/textures/logical_cache.cpp'
+      - 'tests/host/test_texture_cache.cpp'
       - 'src/graphics/2d/textures/cache.cpp'
       - 'src/hal/vdp1/**'
       - 'tests/host/test_vdp1_texture_cache.cpp'
@@ -23,5 +29,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: make build/tests/test_vdp1_texture_cache
+      - run: make build/tests/test_vdp1_texture_cache build/tests/test_texture_cache
       - run: ./build/tests/test_vdp1_texture_cache
+      - run: ./build/tests/test_texture_cache
