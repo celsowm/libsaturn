@@ -1,0 +1,27 @@
+name: VDP1 texture cache host gate
+on:
+  push:
+    paths:
+      - 'include/saturn/vdp1_texture_cache.h'
+      - 'src/graphics/2d/textures/cache.cpp'
+      - 'src/hal/vdp1/**'
+      - 'tests/host/test_vdp1_texture_cache.cpp'
+      - 'cmake/LibSaturnSources.cmake'
+      - 'Makefile'
+      - '.github/workflows/vdp1-texture-cache-host.yml'
+  pull_request:
+    paths:
+      - 'include/saturn/vdp1_texture_cache.h'
+      - 'src/graphics/2d/textures/cache.cpp'
+      - 'src/hal/vdp1/**'
+      - 'tests/host/test_vdp1_texture_cache.cpp'
+      - 'cmake/LibSaturnSources.cmake'
+      - 'Makefile'
+      - '.github/workflows/vdp1-texture-cache-host.yml'
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make build/tests/test_vdp1_texture_cache
+      - run: ./build/tests/test_vdp1_texture_cache
