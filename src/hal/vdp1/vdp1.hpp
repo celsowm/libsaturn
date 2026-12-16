@@ -9,6 +9,7 @@
 #include "saturn/vdp1.h"
 #include "saturn/render3d.h"
 #include "saturn/vdp1_command_batch.h"
+#include "src/hal/vdp1/color_bank.hpp"
 
 namespace saturn::hal::vdp1 {
 
@@ -125,6 +126,12 @@ sat_result_t sprite_batch_window_begin(sat_sprite_batch_window_t* win, uint32_t 
 sat_result_t sprite_batch_window_end(const sat_sprite_batch_window_t* win, sat_sprite_batch_stats_t* stats);
 sat_result_t push_scaled_sprite(const ScaledSpriteRequest& req);
 sat_result_t push_distorted_sprite(const DistortedSpriteRequest& req);
+/* Private static-palette probe, not a managed texture format. The pattern
+ * uses an existing resident byte-per-texel upload; caller guarantees all
+ * indices fit the requested mode and palette ownership remains live. */
+sat_result_t push_color_bank_probe(const sat_quad2_t& quad,
+    const sat_vdp1_texture_t& pattern, const sat_vdp2_palette_range_t& range,
+    uint16_t flags, bool profile_ok);
 sat_result_t push_projected_program(const sat_quad2_t& quad,
     const uint16_t* prefix,const sat_vdp1_texture_t& texture);
 /* Storage for the next commands push_projected_program would append and how

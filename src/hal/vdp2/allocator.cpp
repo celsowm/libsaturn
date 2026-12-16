@@ -342,13 +342,21 @@ void sat_vdp2_palette_reset(void) {
 
 sat_result_t sat_vdp2_palette_reserve(uint16_t count,
                                        sat_vdp2_palette_range_t* out) {
-    if (count == 0u || count > 256u || out == nullptr) {
+    return sat_vdp2_palette_reserve_aligned(count, 1u, out);
+}
+
+sat_result_t sat_vdp2_palette_reserve_aligned(uint16_t count,
+                                             uint16_t alignment_codes,
+                                             sat_vdp2_palette_range_t* out) {
+    if (count == 0u || count > 256u || out == nullptr ||
+        alignment_codes == 0u || alignment_codes > 256u ||
+        (alignment_codes & (alignment_codes - 1u)) != 0u) {
         ++g_cram_refusals;
         return SAT_ERR_INVALID_ARG;
     }
     /* First fit: lowest bank, then lowest code. */
     for (uint16_t bank = 1u; bank < 8u; ++bank) {
-        for (uint16_t code = 0u; code + count <= 256u; ++code) {
+        for (uint16_t code = 0u; code + count <= 256u; code = static_cast<uint16_t>(code + alignment_codes)) {
             if (!cram_range_free(bank, code, count)) continue;
             for (uint16_t i = 0u; i < count; ++i) {
                 cram_set(bank, (uint16_t)(code + i), true);

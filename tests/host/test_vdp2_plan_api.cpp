@@ -339,7 +339,32 @@ static void test_palette_capacity_and_ledger(void) {
     ASSERT_EQ(sat_vdp2_plan_rollback(), SAT_OK);
 }
 
+static void test_aligned_palette_transaction(void) {
+    reset_all();
+    sat_vdp2_palette_range_t raw{}, a{}, b{};
+    ASSERT_EQ(sat_vdp2_palette_reserve(1u, &raw), SAT_OK);
+    ASSERT_EQ(sat_vdp2_plan_palette_reserve_aligned(64u, 64u, &a), SAT_ERR_NOT_INITIALIZED);
+    ASSERT_EQ(sat_vdp2_plan_begin(), SAT_OK);
+    ASSERT_EQ(sat_vdp2_plan_palette_reserve_aligned(64u, 64u, &a), SAT_OK);
+    ASSERT_EQ(a.bank, 1u); ASSERT_EQ(a.code, 64u);
+    ASSERT_EQ(sat_vdp2_plan_palette_reserve_aligned(128u, 3u, &b), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(sat_vdp2_plan_palette_reserve_aligned(128u, 128u, &b), SAT_OK);
+    ASSERT_EQ(b.bank, 1u); ASSERT_EQ(b.code, 128u);
+    ASSERT_EQ(sat_vdp2_plan_rollback(), SAT_OK);
+    sat_vdp2_palette_usage_t u{};
+    sat_vdp2_palette_usage(&u);
+    ASSERT_EQ(u.used_codes[1], 1u);
+    ASSERT_EQ(sat_vdp2_plan_begin(), SAT_OK);
+    ASSERT_EQ(sat_vdp2_plan_palette_reserve_aligned(64u, 64u, &a), SAT_OK);
+    ASSERT_EQ(a.code, 64u);
+    ASSERT_EQ(sat_vdp2_plan_commit(), SAT_OK);
+    ASSERT_EQ(sat_vdp2_plan_palette_release(a), SAT_OK);
+    ASSERT_EQ(sat_vdp2_plan_palette_release(a), SAT_ERR_NOT_FOUND);
+    ASSERT_EQ(sat_vdp2_palette_free(raw), SAT_OK);
+}
+
 int main(void) {
+    test_aligned_palette_transaction();
     test_rollback_restores_exact_free_space();
     test_commit_keeps_and_release_restores();
     test_reserve_at_conflicts_leave_nothing_behind();

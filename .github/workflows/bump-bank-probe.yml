@@ -1,0 +1,93 @@
+name: Native bump bank probe
+
+on:
+  pull_request:
+    paths:
+      - "src/graphics/3d/lighting/**"
+      - "tests/host/test_bump_kernel.cpp"
+      - "tests/host/test_bump_basis.cpp"
+      - "tests/host/test_bump_material.cpp"
+      - "tests/host/test_bump_asset.cpp"
+      - "tests/tools/test_bump_converter.py"
+      - "tools/bump/**"
+      - "src/hal/vdp1/**"
+      - "src/hal/vdp2/**"
+      - "include/saturn/vdp1*.h"
+      - "include/saturn/vdp2*.h"
+      - "examples/bump_bank_probe/**"
+      - "tests/host/test_vdp1_logic.cpp"
+      - "tests/host/test_vdp1_banks.cpp"
+      - "tests/host/test_vdp2_palette_alloc.cpp"
+      - "tests/host/test_vdp2_plan_api.cpp"
+      - ".github/workflows/bump-bank-probe.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/graphics/3d/lighting/**"
+      - "tests/host/test_bump_kernel.cpp"
+      - "tests/host/test_bump_basis.cpp"
+      - "tests/host/test_bump_material.cpp"
+      - "tests/host/test_bump_asset.cpp"
+      - "tests/tools/test_bump_converter.py"
+      - "tools/bump/**"
+      - "src/hal/vdp1/**"
+      - "src/hal/vdp2/**"
+      - "examples/bump_bank_probe/**"
+      - ".github/workflows/bump-bank-probe.yml"
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Command encoding, bank ownership and palette allocation
+        run: |
+          make -j3 build/tests/test_vdp1_logic build/tests/test_vdp1_banks build/tests/test_vdp2_palette_alloc build/tests/test_vdp2_plan_api
+          ./build/tests/test_vdp1_logic
+          ./build/tests/test_vdp1_banks
+          ./build/tests/test_vdp2_palette_alloc
+          ./build/tests/test_vdp2_plan_api
+      - name: Fixed-point reference kernel and undefined-behavior sanitizer
+        run: |
+          make build/tests/test_bump_kernel
+          ./build/tests/test_bump_kernel
+          g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all -Iinclude -iquote . tests/host/test_bump_kernel.cpp -o /tmp/test_bump_kernel_ubsan
+          /tmp/test_bump_kernel_ubsan
+      - name: Tangent basis and light transform oracle
+        run: |
+          make build/tests/test_bump_basis
+          ./build/tests/test_bump_basis
+          g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all -Iinclude -iquote . tests/host/test_bump_basis.cpp -o /tmp/test_bump_basis_ubsan
+          /tmp/test_bump_basis_ubsan
+      - name: Material ownership and frame-generation tests
+        run: |
+          make build/tests/test_bump_material
+          ./build/tests/test_bump_material
+          g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all -Iinclude -iquote . tests/host/test_bump_material.cpp -o /tmp/test_bump_material_ubsan
+          /tmp/test_bump_material_ubsan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: LSBM converter and decoder interoperability
+        run: |
+          python -m pip install Pillow
+          python tests/tools/test_bump_converter.py
+          python tests/tools/test_bump_converter.py --fixture /tmp/bump-fixture.lsbm
+          make build/tests/test_bump_asset
+          ./build/tests/test_bump_asset /tmp/bump-fixture.lsbm
+          g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Iinclude -iquote . tests/host/test_bump_asset.cpp -o /tmp/test_bump_asset_san
+          /tmp/test_bump_asset_san /tmp/bump-fixture.lsbm
+      - uses: ./.github/actions/saturn-toolchain
+      - name: Build native static palette probe
+        run: make all EXAMPLE=bump_bank_probe -j3
+      - name: Retain native probe image and map
+        uses: actions/upload-artifact@v4
+        with:
+          name: bump-bank-probe
+          path: |
+            build/bump_bank_probe.elf
+            build/bump_bank_probe.map
+            build/bump_bank_probe.bin
+            build/bump_bank_probe.cue
+          if-no-files-found: error

@@ -6,6 +6,8 @@
 
 #include "saturn/vdp1.h"
 #include "src/core/runtime/logic.hpp"
+#include "src/hal/vdp1/color_bank.hpp"
+#include <initializer_list>
 
 #define TEST(name) static void name()
 #define ASSERT_EQ(a, b) do { if ((a) != (b)) { \
@@ -392,7 +394,46 @@ TEST(frame_on_submit_swaps_only_finished_lists) {
     ASSERT_TRUE(vdp1_swap_interval_met(0xFFFFFFFFu, 1u, 2u, true));
 }
 
+TEST(narrow_color_bank_encoding) {
+    using namespace saturn::hal::vdp1;
+    for (uint16_t count : {64u, 128u}) {
+        for (uint16_t bank = 1; bank <= 7; ++bank) {
+            for (uint16_t code = 0; code < 256; code += count) {
+                ColorBankWords words{0xAAAAu, 0xBBBBu};
+                const sat_vdp2_palette_range_t r{bank, code, count};
+                const uint16_t base = bank * 256u + code;
+                if (base + count == 2048u) {
+                    ASSERT_EQ(encode_color_bank(r, 0, true, &words), SAT_ERR_UNSUPPORTED);
+                    ASSERT_EQ(words.pmod, 0xAAAAu);
+                    ASSERT_EQ(words.colr, 0xBBBBu);
+                    continue;
+                }
+                ASSERT_EQ(encode_color_bank(r, 0, true, &words), SAT_OK);
+                ASSERT_EQ(words.pmod, count == 64u ? 0x0090u : 0x0098u);
+                ASSERT_EQ(words.colr, 0x4000u | base);
+                ASSERT_EQ((words.colr | (count - 1u)) & 0x07FFu, base + count - 1u);
+                ASSERT_EQ(encode_color_bank(r, SAT_SPRITE_FLAG_FLIP_H |
+                    SAT_SPRITE_FLAG_FLIP_V, true, &words), SAT_OK);
+            }
+        }
+    }
+    ColorBankWords w{0xAAAAu, 0xBBBBu};
+    const sat_vdp2_palette_range_t valid{1, 64, 64};
+    ASSERT_EQ(encode_color_bank(valid, 0, false, &w), SAT_ERR_UNSUPPORTED);
+    ASSERT_EQ(encode_color_bank(valid, SAT_SPRITE_FLAG_OPAQUE, true, &w), SAT_ERR_UNSUPPORTED);
+    ASSERT_EQ(encode_color_bank(valid, SAT_SPRITE_FLAG_SHADOW, true, &w), SAT_ERR_UNSUPPORTED);
+    ASSERT_EQ(encode_color_bank(valid, SAT_SPRITE_FLAG_HALF_TRANSPARENT, true, &w), SAT_ERR_UNSUPPORTED);
+    ASSERT_EQ(encode_color_bank({0, 0, 64}, 0, true, &w), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(encode_color_bank({8, 0, 64}, 0, true, &w), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(encode_color_bank({1, 1, 64}, 0, true, &w), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(encode_color_bank({1, 256, 64}, 0, true, &w), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(encode_color_bank({1, 0, 256}, 0, true, &w), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(encode_color_bank(valid, 0, true, nullptr), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(w.pmod, 0xAAAAu); ASSERT_EQ(w.colr, 0xBBBBu);
+}
+
 int main() {
+    narrow_color_bank_encoding();
     frame_on_submit_clear_covers_the_screen();
     frame_on_submit_swaps_only_finished_lists();
     resolve_sprite_cmd_null_cmd();
@@ -423,6 +464,6 @@ int main() {
     indexed8_dims_accept_legal_sizes();
     indexed8_dims_reject_over_maximum();
 
-    printf("PASS: test_vdp1_logic.cpp (%d tests)\n", 27);
+    printf("PASS: test_vdp1_logic.cpp (%d tests)\n", 28);
     return 0;
 }

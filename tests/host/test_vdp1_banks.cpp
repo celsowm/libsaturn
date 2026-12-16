@@ -37,6 +37,7 @@ void pacing_tests();
 void limit_tests();
 void interlace_tests();
 void compositor_tests();
+void color_bank_probe_tests();
 void begin_scenario(int latency, int duration);
 void cpu_work(uint32_t polls);
 
@@ -115,6 +116,7 @@ int main() {
     limit_tests();
     interlace_tests();
     compositor_tests();
+    color_bank_probe_tests();
     std::puts("VDP1 command banks: OK");
     return 0;
 }
@@ -287,6 +289,37 @@ void Model::step() {
 }
 
 void poll() { g_model.step(); }
+
+void color_bank_probe_tests() {
+    begin_scenario(2, 20);
+    uint8_t pixels[64]{};
+    sat_vdp1_texture_t pattern{};
+    assert(vd::upload_texture_indexed8(pixels, 8u, 8u, &pattern.srca) == SAT_OK);
+    pattern.width = 8u; pattern.height = 8u; pattern.valid = 1u;
+    vd::begin_frame(8u);
+    sat_quad2_t q{};
+    q.x[1] = q.x[2] = 64;
+    q.y[2] = q.y[3] = 64;
+    sat_vdp1_command_checkpoint_t checkpoint{};
+    assert(vd::command_checkpoint(&checkpoint) == SAT_OK);
+    const auto* cmds = vd::frame_commands() + checkpoint.used;
+    assert(vd::push_color_bank_probe(q, pattern, {1, 64, 64}, 0, true) == SAT_OK);
+    assert(vd::push_color_bank_probe(q, pattern, {1, 128, 128}, SAT_SPRITE_FLAG_FLIP_H, true) == SAT_OK);
+    assert(cmds[0].pmod == 0x0090u && cmds[0].colr == 0x4140u);
+    assert(cmds[1].pmod == 0x0098u && cmds[1].colr == 0x4180u);
+    assert(cmds[0].srca == cmds[1].srca && cmds[0].srca == pattern.srca);
+    assert(cmds[0].size == 0x0108u && cmds[1].ctrl == 0x0012u);
+    assert(vd::push_color_bank_probe(q, pattern, {7, 128, 128}, 0, true) == SAT_ERR_UNSUPPORTED);
+    assert(vd::push_color_bank_probe(q, pattern, {1, 0, 64}, 0, false) == SAT_ERR_UNSUPPORTED);
+    assert(vd::push_color_bank_probe(q, pattern, {1, 1, 64}, 0, true) == SAT_ERR_INVALID_ARG);
+    uint16_t used{}, cap{}, reserved{}; bool overlay{};
+    vd::command_stats(used, cap, reserved, overlay);
+    assert(used == checkpoint.used + 2u);
+    vd::submit();
+    cpu_work(1000u);
+    assert(g_model.violations == 0);
+    vd::set_register_window(nullptr, nullptr);
+}
 
 void compositor_tests() {
     begin_scenario(2, 20);

@@ -156,6 +156,12 @@ sat_result_t sat_vdp2_plan_begin(void) {
 
 sat_result_t sat_vdp2_plan_palette_reserve(uint16_t count,
                                             sat_vdp2_palette_range_t* out) {
+    return sat_vdp2_plan_palette_reserve_aligned(count, 1u, out);
+}
+
+sat_result_t sat_vdp2_plan_palette_reserve_aligned(uint16_t count,
+                                                    uint16_t alignment_codes,
+                                                    sat_vdp2_palette_range_t* out) {
     plan_ensure_init();
     if (out == nullptr) {
         return finish(SAT_ERR_INVALID_ARG);
@@ -172,7 +178,7 @@ sat_result_t sat_vdp2_plan_palette_reserve(uint16_t count,
         (void)plan::note_refusal(g_plan, plan::Status::TableFull);
         return finish(SAT_ERR_CAPACITY);
     }
-    const sat_result_t allocated = sat_vdp2_palette_reserve(count, out);
+    const sat_result_t allocated = sat_vdp2_palette_reserve_aligned(count, alignment_codes, out);
     if (allocated != SAT_OK) {
         (void)plan::note_refusal(g_plan,
             allocated == SAT_ERR_CAPACITY ? plan::Status::Exhausted
