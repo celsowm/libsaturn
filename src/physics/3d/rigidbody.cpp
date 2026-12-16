@@ -291,3 +291,130 @@ sat_result_t sat_contact3_solve(sat_rigidbody3_t* a,sat_rigidbody3_t* b,
     *a=na;*b=nb;if(out)*out=result;
     return SAT_OK;
 }
+
+
+namespace {
+struct patch_row {
+    sat_vec3_t ra,rb;
+    sat_fx16_t kn,ku,kv,target;
+    sat_fx16_t jn,ju,jv;
+};
+int64_t magnitude_raw(sat_fx16_t x){return x<0?-int64_t(x):int64_t(x);}
+bool tangent_basis(const sat_vec3_t& n,sat_vec3_t& u,sat_vec3_t& v){
+    // Choose least aligned cardinal axis, stable ties X,Y,Z.
+    const int64_t x=magnitude_raw(n.x),y=magnitude_raw(n.y),z=magnitude_raw(n.z);
+    const sat_vec3_t seed=x<=y&&x<=z?sat_vec3_t{SAT_FX16_ONE,0,0}:
+        (y<=z?sat_vec3_t{0,SAT_FX16_ONE,0}:sat_vec3_t{0,0,SAT_FX16_ONE});
+    sat_vec3_t c;
+    return cross(n,seed,c)&&normalize_vector(c,u)&&cross(n,u,c)&&normalize_vector(c,v);
+}
+bool patch_speed(const sat_rigidbody3_t& a,const sat_rigidbody3_t& b,
+    const patch_row& r,const sat_vec3_t& axis,sat_fx16_t& speed){
+    sat_vec3_t rv;
+    return relative_velocity(a,b,r.ra,r.rb,rv)&&dot_checked(rv,axis,speed);
+}
+bool delta_impulse(sat_rigidbody3_t& a,sat_rigidbody3_t& b,const sat_vec3_t& axis,
+    sat_fx16_t old_j,sat_fx16_t new_j,const sat_vec3_t& point){
+    sat_fx16_t delta;
+    return sub(new_j,old_j,delta)&&(!delta||impulse_pair(a,b,axis,delta,point));
+}
+bool clamp_disk(sat_fx16_t& u,sat_fx16_t& v,sat_fx16_t limit){
+    const uint64_t sq=uint64_t(int64_t(u)*u)+uint64_t(int64_t(v)*v);
+    if(sq<=uint64_t(int64_t(limit)*limit))return true;
+    // Round length UP: projection never exceeds the requested disk radius.
+    uint64_t d=isqrt(sq);
+    if(d*d<sq)++d;
+    return put(int64_t(u)*limit/int64_t(d),u)&&
+        put(int64_t(v)*limit/int64_t(d),v);
+}
+bool tangent_candidate(sat_fx16_t old_j,sat_fx16_t speed,sat_fx16_t k,
+    sat_fx16_t limit,sat_fx16_t& next){
+    int64_t j=old_j;
+    if(k>0)j-=int64_t(speed)*one/k;
+    // Component clamp before disk projection bounds extreme impulses.
+    if(j>limit)j=limit;
+    if(j<-int64_t(limit))j=-int64_t(limit);
+    return put(j,next);
+}
+bool correct_patch(sat_rigidbody3_t& a,sat_rigidbody3_t& b,const sat_vec3_t& n,
+    sat_fx16_t depth,sat_fx16_t fraction_,sat_fx16_t slop,sat_fx16_t& corrected){
+    if(depth<=slop||!fraction_)return true;
+    sat_fx16_t total,weight,da,db;
+    sat_vec3_t sa,sb;
+    if(!add(a.inverse_mass,b.inverse_mass,total))return false;
+    if(!total)return true;
+    return mul(depth-slop,fraction_,corrected)&&ratio(a.inverse_mass,total,weight)&&
+        mul(corrected,weight,da)&&sub(corrected,da,db)&&
+        scale(n,da,sa)&&scale(n,db,sb)&&vsub(a.position,sa,a.position)&&
+        vadd(b.position,sb,b.position);
+}
+}
+
+sat_result_t sat_contact3_solve_patch(sat_rigidbody3_t* a,sat_rigidbody3_t* b,
+    const sat_contact3_patch_t* p,sat_contact3_patch_result_t* out){
+    sat_vec3_t n,u,v;
+    if(!a||!b||a==b||!p||!valid(*a)||!valid(*b)||
+       !angular_range(a->angular_velocity)||!angular_range(b->angular_velocity)||
+       !p->count||p->count>SAT_CONTACT3_PATCH_MAX||!p->iterations||
+       p->iterations>SAT_CONTACT3_PGS_MAX_ITERATIONS||
+       !contact_normal(p->normal,n)||!fraction(p->restitution)||
+       !fraction(p->friction)||!fraction(p->correction_fraction)||
+       p->bounce_threshold<0||p->penetration_slop<0)return SAT_ERR_INVALID_ARG;
+    for(unsigned i=0;i<p->count;++i){
+        if(p->points[i].depth<0)return SAT_ERR_INVALID_ARG;
+        for(unsigned j=0;j<i;++j){
+            const auto& x=p->points[i].point;const auto& y=p->points[j].point;
+            if(x.x==y.x&&x.y==y.y&&x.z==y.z)return SAT_ERR_INVALID_ARG;
+        }
+    }
+    if(!tangent_basis(n,u,v))return SAT_ERR_CAPACITY;
+    sat_rigidbody3_t na=*a,nb=*b;
+    sat_contact3_patch_result_t result={};
+    patch_row rows[SAT_CONTACT3_PATCH_MAX]={};
+    sat_fx16_t deepest=0;
+    // Setup only once: pose and lever arms remain fixed in velocity passes.
+    for(unsigned i=0;i<p->count;++i){
+        auto& r=rows[i];const auto& pt=p->points[i];
+        sat_fx16_t speed;
+        if(!vsub(pt.point,na.position,r.ra)||!vsub(pt.point,nb.position,r.rb)||
+           !effective_mass(na,nb,r.ra,r.rb,n,r.kn)||
+           !patch_speed(na,nb,r,n,speed))return SAT_ERR_CAPACITY;
+        if(p->friction&&(!effective_mass(na,nb,r.ra,r.rb,u,r.ku)||
+           !effective_mass(na,nb,r.ra,r.rb,v,r.kv)))return SAT_ERR_CAPACITY;
+        if(int64_t(speed)<-int64_t(p->bounce_threshold)&&
+           !put(-int64_t(speed)*p->restitution/one,r.target))return SAT_ERR_CAPACITY;
+        if(pt.depth>deepest)deepest=pt.depth;
+    }
+    for(unsigned iter=0;iter<p->iterations;++iter){
+        for(unsigned i=0;i<p->count;++i){
+            auto& r=rows[i];const auto& point=p->points[i].point;
+            if(r.kn<=0)continue;
+            sat_fx16_t speed,next;
+            if(!patch_speed(na,nb,r,n,speed))return SAT_ERR_CAPACITY;
+            const int64_t j=int64_t(r.jn)+(int64_t(r.target)-speed)*one/r.kn;
+            if(!put(j<0?0:j,next)||!delta_impulse(na,nb,n,r.jn,next,point))
+                return SAT_ERR_CAPACITY;
+            r.jn=next;
+            if(!p->friction)continue;
+            sat_fx16_t limit,vu,vv,nu,nv;
+            if(!mul(p->friction,r.jn,limit)||!patch_speed(na,nb,r,u,vu)||
+               !patch_speed(na,nb,r,v,vv)||
+               !tangent_candidate(r.ju,vu,r.ku,limit,nu)||
+               !tangent_candidate(r.jv,vv,r.kv,limit,nv)||
+               !clamp_disk(nu,nv,limit)||
+               !delta_impulse(na,nb,u,r.ju,nu,point)||
+               !delta_impulse(na,nb,v,r.jv,nv,point))return SAT_ERR_CAPACITY;
+            r.ju=nu;r.jv=nv;
+        }
+    }
+    for(unsigned i=0;i<p->count;++i){
+        auto& r=rows[i];sat_vec3_t a_u,a_v;
+        result.normal_impulse[i]=r.jn;
+        if(!scale(u,r.ju,a_u)||!scale(v,r.jv,a_v)||
+           !vadd(a_u,a_v,result.friction_impulse[i]))return SAT_ERR_CAPACITY;
+    }
+    if(!correct_patch(na,nb,n,deepest,p->correction_fraction,
+        p->penetration_slop,result.corrected_depth))return SAT_ERR_CAPACITY;
+    *a=na;*b=nb;if(out)*out=result;
+    return SAT_OK;
+}
