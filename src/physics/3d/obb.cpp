@@ -645,3 +645,188 @@ sat_result_t sat_obb3_sphere_rotating_sample(const sat_obb3_t* b,
     *out={geometry.point,geometry.normal,sat_fx16_t(gap)};
     return SAT_OK;
 }
+
+
+// Box/box swept SAT and nonconvex rotational CCD. Projections use higher
+// precision than the discrete SAT; only the output time/geometry is Q16.
+namespace {
+constexpr int64_t axis_one=int64_t(1)<<22;
+constexpr int64_t axis_scale=axis_one/one;
+constexpr int64_t box_cast_error=64; // raw Q16 distance units
+struct cast_basis {
+    sat_vec3_t hi[3];  // Q22, used for conservative projection radii
+    sat_vec3_t low[3]; // Q16, sufficient for choosing arbitrary SAT axes
+};
+int64_t raw_dot(const sat_vec3_t& a,const sat_vec3_t& b){
+    return int64_t(a.x)*b.x+int64_t(a.y)*b.y+int64_t(a.z)*b.z;
+}
+int64_t floor_div(int64_t n,int64_t d){
+    const int64_t q=n/d;
+    return q-(n<0&&n%d!=0?1:0);
+}
+int64_t ceil_div(int64_t n,int64_t d){
+    const int64_t q=n/d;
+    return q+(n>0&&n%d!=0?1:0);
+}
+cast_basis moving_basis(const sat_obb3_t& b,const sat_vec3_t& angular,int64_t t){
+    cast_basis pose={};
+    if(!t||!length2(angular)){
+        for(int i=0;i<3;++i){
+            const auto& v=b.axis[i];
+            pose.hi[i]={sat_fx16_t(v.x*axis_scale),sat_fx16_t(v.y*axis_scale),
+                sat_fx16_t(v.z*axis_scale)};
+            pose.low[i]=v;
+        }
+        return pose;
+    }
+    const rot_matrix m=rot_at(angular,t*one);
+    for(int i=0;i<3;++i){
+        const auto& v=b.axis[i];
+        sat_fx16_t r[3];
+        for(int j=0;j<3;++j)
+            r[j]=sat_fx16_t((m.m[j][0]*v.x+m.m[j][1]*v.y+m.m[j][2]*v.z)/
+                (rot_one/axis_scale));
+        pose.hi[i]={r[0],r[1],r[2]};
+        pose.low[i]={sat_fx16_t(r[0]/axis_scale),sat_fx16_t(r[1]/axis_scale),
+            sat_fx16_t(r[2]/axis_scale)};
+    }
+    return pose;
+}
+sat_vec3_t sweep_axis(const cast_basis& a,const cast_basis& b,int feature){
+    if(feature<3)return a.low[feature];
+    if(feature<6)return b.low[feature-3];
+    return cross(a.low[(feature-6)/3],b.low[(feature-6)%3]);
+}
+bool usable_axis(const sat_vec3_t& axis){
+    return length2(axis)>=uint64_t((one/1024)*(one/1024));
+}
+// Q32 projected radius, rounded outward. Each Q22*Q16 projection times
+// a Q16 half extent fits signed int64 (<= ~2^62); divide BEFORE adding.
+int64_t wide_radius(const sat_obb3_t& b,const cast_basis& basis,const sat_vec3_t& n){
+    int64_t radius=0;
+    for(int i=0;i<3;++i)
+        radius+=ceil_div(half_at(b,i)*abs64(raw_dot(basis.hi[i],n)),axis_one);
+    return radius;
+}
+struct gap_result {
+    int64_t gap;
+    sat_vec3_t normal;
+    uint8_t feature;
+};
+gap_result strongest_gap(const sat_obb3_t& a,const sat_obb3_t& b,
+    const cast_basis& ba,const cast_basis& bb,const sat_vec3_t& d){
+    gap_result best={INT64_MIN,{},0};
+    for(int i=0;i<15;++i){
+        const sat_vec3_t axis=sweep_axis(ba,bb,i);
+        if(!usable_axis(axis))continue;
+        const sat_vec3_t n=normalized(axis);
+        const int64_t p=raw_dot(d,n);
+        const int64_t gap=abs64(p)-wide_radius(a,ba,n)-wide_radius(b,bb,n);
+        if(gap>best.gap)best={gap,p<0?neg(n):n,uint8_t(i)};
+    }
+    return best;
+}
+sat_obb3_separation_t gap_output(const gap_result& g){
+    return {g.normal,sat_fx16_t(floor_div(g.gap,one)),g.feature};
+}
+bool valid_cast(const sat_obb3_t* a,const sat_obb3_t* b,
+    const sat_vec3_t* ea,const sat_vec3_t* eb){
+    return a&&b&&ea&&eb&&valid(*a)&&valid(*b)&&bounded(*ea,center_limit)&&bounded(*eb,center_limit);
+}
+int64_t box_radius_upper(const sat_obb3_t& b){
+    // Authored near-orthonormal basis spectral norm is <=65/64.
+    return ceil_div(65*ceil_length(b.half),64);
+}
+}
+
+sat_result_t sat_obb3_separation(const sat_obb3_t* a,const sat_obb3_t* b,
+    sat_obb3_separation_t* out){
+    if(!a||!b||!out||!valid(*a)||!valid(*b))return SAT_ERR_INVALID_ARG;
+    const sat_vec3_t zero={};
+    const cast_basis ba=moving_basis(*a,zero,0),bb=moving_basis(*b,zero,0);
+    *out=gap_output(strongest_gap(*a,*b,ba,bb,difference(b->center,a->center)));
+    return SAT_OK;
+}
+
+sat_result_t sat_obb3_cast(const sat_obb3_t* a,const sat_obb3_t* b,
+    const sat_vec3_t* ea,const sat_vec3_t* eb,sat_obb3_cast_hit_t* out,uint8_t* found){
+    if(!out||!found||!valid_cast(a,b,ea,eb))return SAT_ERR_INVALID_ARG;
+    const sat_vec3_t zero={};
+    const cast_basis ba=moving_basis(*a,zero,0),bb=moving_basis(*b,zero,0);
+    const sat_vec3_t start=difference(b->center,a->center);
+    const sat_vec3_t end=difference(*eb,*ea);
+    const sat_vec3_t delta=difference(end,start);
+    int64_t entry=0,exit=one;
+    gap_result initial={INT64_MIN,{},0};
+    // Each axis yields the interval |p+v*t| <= r. Intersect all 15
+    // intervals, rounding the lower endpoint down and upper endpoint up.
+    // Products with Q16 time fit int64 under the center envelope.
+    for(int i=0;i<15;++i){
+        const sat_vec3_t axis=sweep_axis(ba,bb,i);
+        if(!usable_axis(axis))continue;
+        const sat_vec3_t n=normalized(axis);
+        const int64_t radius=wide_radius(*a,ba,n)+wide_radius(*b,bb,n);
+        int64_t p=raw_dot(start,n),v=raw_dot(delta,n);
+        const int64_t gap=abs64(p)-radius;
+        if(gap>initial.gap)initial={gap,p<0?neg(n):n,uint8_t(i)};
+        const int64_t finish=p+v;
+        // Exact monotonic rejection on this axis avoids a rounding-only
+        // time-zero hit when both endpoints are outside the same slab.
+        if((p>radius&&finish>radius)||(p<-radius&&finish<-radius)){
+            *found=0;return SAT_OK;
+        }
+        if(!v)continue;
+        if(v<0){v=-v;p=-p;}
+        const int64_t lo=floor_div((-radius-p)*one,v);
+        const int64_t hi=ceil_div((radius-p)*one,v);
+        if(lo>entry)entry=lo;
+        if(hi<exit)exit=hi;
+        if(entry>exit){*found=0;return SAT_OK;}
+    }
+    sat_obb3_cast_hit_t hit={};
+    hit.t=sat_fx16_t(entry);
+    hit.initial_overlap=uint8_t(initial.gap<=0);
+    hit.conservative=uint8_t(!hit.initial_overlap);
+    hit.axis=gap_output(entry?strongest_gap(*a,*b,ba,bb,plus(start,scaled(delta,entry))):initial);
+    *out=hit;*found=1;return SAT_OK;
+}
+
+sat_result_t sat_obb3_cast_rotating(const sat_obb3_t* a,const sat_obb3_t* b,
+    const sat_vec3_t* ea,const sat_vec3_t* eb,const sat_vec3_t* wa,const sat_vec3_t* wb,
+    uint8_t max_samples,sat_obb3_cast_hit_t* out,uint8_t* found){
+    if(!out||!found||!wa||!wb||!valid_cast(a,b,ea,eb)||
+       !bounded(*wa,one/2)||!bounded(*wb,one/2)||!max_samples||
+       max_samples>SAT_OBB3_ROT_CAST_MAX_SAMPLES)return SAT_ERR_INVALID_ARG;
+    if(!length2(*wa)&&!length2(*wb))return sat_obb3_cast(a,b,ea,eb,out,found);
+    const sat_vec3_t start=difference(b->center,a->center);
+    const sat_vec3_t delta=difference(difference(*eb,*ea),start);
+    // Separation along ANY fixed axis remains a valid lower bound.
+    // A box point can move no faster than |linear|+|omega|*circumradius.
+    // The additional 65/64 bounds the norm of the Q16 sampled axis.
+    const int64_t speed=ceil_div(65*(ceil_length(delta)+
+        ceil_div(ceil_length(*wa)*box_radius_upper(*a),one)+
+        ceil_div(ceil_length(*wb)*box_radius_upper(*b),one)),64);
+    sat_obb3_cast_hit_t hit={};
+    int64_t t=0;
+    while(hit.samples<max_samples){
+        const cast_basis ba=moving_basis(*a,*wa,t),bb=moving_basis(*b,*wb,t);
+        const gap_result sample=strongest_gap(*a,*b,ba,bb,plus(start,scaled(delta,t)));
+        ++hit.samples;
+        hit.t=sat_fx16_t(t);hit.axis=gap_output(sample);
+        hit.initial_overlap=uint8_t(t==0&&sample.gap<=0);
+        hit.conservative=uint8_t(!hit.initial_overlap);
+        // Q22 rotated axes, outward radius rounding and relative Q16
+        // center interpolation are covered by this fixed error allowance.
+        const int64_t clearance=floor_div(sample.gap,one)-box_cast_error;
+        if(clearance<=0){*out=hit;*found=1;return SAT_OK;}
+        if(t==one||!speed){*found=0;return SAT_OK;}
+        const int64_t step=clearance*one/speed;
+        if(step>one-t){*found=0;return SAT_OK;}
+        if(!step||hit.samples==max_samples){
+            hit.budget_exhausted=uint8_t(step!=0);
+            *out=hit;*found=1;return SAT_OK;
+        }
+        t+=step;
+    }
+    return SAT_ERR_CAPACITY; // unreachable
+}

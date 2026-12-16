@@ -782,6 +782,7 @@ HOST_TEST_EXTRA_test_sphere3_ccd_pair := src/physics/3d/sphere_ccd.cpp src/physi
 HOST_TEST_EXTRA_test_sphere3_ccd_rotating := src/physics/3d/sphere_ccd.cpp src/physics/3d/obb.cpp src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_sphere3_ccd := src/physics/3d/sphere_ccd.cpp src/physics/3d/obb.cpp src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_obb3_rot_cast := src/physics/3d/obb.cpp
+HOST_TEST_EXTRA_test_obb3_box_cast := src/physics/3d/obb.cpp
 HOST_TEST_EXTRA_test_obb3_cast := src/physics/3d/obb.cpp
 HOST_TEST_EXTRA_test_obb3 := src/physics/3d/obb.cpp
 HOST_TEST_EXTRA_test_physics3_transform := src/physics/3d/transform.cpp src/physics/3d/world.cpp src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp src/physics/3d/collision.cpp src/physics/3d/sweep.cpp src/physics/3d/sweep_full.cpp
