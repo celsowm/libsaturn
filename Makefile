@@ -770,6 +770,7 @@ HOST_TEST_EXTRA_test_ima_block := src/audio/music/codecs/ima.cpp
 HOST_TEST_EXTRA_test_exec := src/storage/cd/exec.cpp src/storage/cd/api.cpp src/storage/cd/filesystem.cpp src/storage/files/api.cpp src/storage/files/asset_runtime.cpp src/storage/files/asset_memory.cpp
 HOST_TEST_EXTRA_test_cdfs_logic := src/storage/cd/api.cpp src/storage/cd/filesystem.cpp src/storage/files/api.cpp src/storage/files/asset_runtime.cpp src/storage/files/asset_memory.cpp
 HOST_TEST_EXTRA_test_cd_block_api := src/hal/cd/block.cpp src/storage/cd/api.cpp
+HOST_TEST_EXTRA_test_contact3 := src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_rigidbody3 := src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_math3d_logic := src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_orbit_camera3d := src/graphics/3d/camera/orbit.cpp src/core/math3d/api.cpp
