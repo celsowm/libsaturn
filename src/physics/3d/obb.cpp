@@ -338,3 +338,143 @@ sat_result_t sat_obb3_manifold(const sat_obb3_t* a,const sat_obb3_t* b,
     }
     *out=m;*found=1;return SAT_OK;
 }
+
+
+// Squared distance from a moving point to an AABB is convex in time.
+// Work in projected local space, with 24 time-fraction bits; split products
+// at that radix instead of relying on __int128 (not portable to SH-2).
+namespace {
+constexpr int64_t cast_one=int64_t(1)<<24;
+constexpr int64_t cast_square=cast_one*cast_one;
+struct cast_axis { int64_t start, delta, half; };
+
+int64_t cast_gap(const cast_axis& a,int64_t t){
+    const int64_t p=a.start*cast_one+a.delta*t;
+    const int64_t h=a.half*cast_one;
+    return p<-h?p+h:(p>h?p-h:0);
+}
+
+// Sign of half the distance derivative. Compute exactly at grid times.
+int cast_slope(const cast_axis* a,int64_t t){
+    int64_t whole=0,frac=0;
+    for(int i=0;i<3;++i){
+        const int64_t g=cast_gap(a[i],t);
+        whole+=(g/cast_one)*a[i].delta;
+        frac+=(g%cast_one)*a[i].delta;
+    }
+    whole+=frac/cast_one;
+    const int64_t rem=frac%cast_one;
+    return whole<0?-1:(whole>0?1:(rem<0?-1:(rem>0?1:0)));
+}
+
+// Exact squared-distance comparison for the projected segment at t.
+// g=(hi+lo/cast_one), so the scaled square splits into three terms.
+bool cast_inside(const cast_axis* a,int64_t t,int64_t radius){
+    int64_t whole=0,frac=0;
+    for(int i=0;i<3;++i){
+        const int64_t g=abs64(cast_gap(a[i],t));
+        const int64_t hi=g/cast_one,lo=g%cast_one;
+        const int64_t mixed=2*hi*lo;
+        whole+=hi*hi+mixed/cast_one;
+        frac+=(mixed%cast_one)*cast_one+lo*lo;
+    }
+    whole+=frac/cast_square;
+    const int64_t limit=radius*radius;
+    return whole<limit||(whole==limit&&frac%cast_square==0);
+}
+
+void cast_geometry(const sat_obb3_t& b,const cast_axis* a,int64_t t,
+    sat_obb3_sphere_hit_t& hit){
+    int64_t local[3],clamped[3];
+    for(int i=0;i<3;++i){
+        local[i]=(a[i].start*cast_one+a[i].delta*t)/cast_one;
+        clamped[i]=clamp_extent(local[i],a[i].half);
+    }
+    const sat_vec3_t delta={sat_fx16_t(local[0]-clamped[0]),
+        sat_fx16_t(local[1]-clamped[1]),sat_fx16_t(local[2]-clamped[2])};
+    if(length2(delta)){
+        hit.normal=normalized(world_vector(b,normalized(delta)));
+    }else{
+        int i=0;
+        for(int j=1;j<3;++j)
+            if(a[j].half-abs64(local[j])<a[i].half-abs64(local[i]))i=j;
+        const bool plus_side=local[i]>=0;
+        clamped[i]=plus_side?a[i].half:-a[i].half;
+        hit.normal=normalized(plus_side?b.axis[i]:neg(b.axis[i]));
+    }
+    hit.point=plus(b.center,world_vector(b,{sat_fx16_t(clamped[0]),
+        sat_fx16_t(clamped[1]),sat_fx16_t(clamped[2])}));
+}
+}
+
+sat_result_t sat_obb3_sphere_cast(const sat_obb3_t* b,
+    const sat_sphere_t* s,const sat_vec3_t* end,
+    sat_obb3_sphere_hit_t* out,uint8_t* found){
+    if(!b||!s||!end||!out||!found||!valid(*b)||
+       !bounded(s->center,center_limit)||!bounded(*end,center_limit)||
+       s->radius<=0||s->radius>extent_limit)return SAT_ERR_INVALID_ARG;
+    const sat_vec3_t start_d=difference(s->center,b->center);
+    const sat_vec3_t end_d=difference(*end,b->center);
+    cast_axis a[3];
+    int64_t travel=0;
+    for(int i=0;i<3;++i){
+        const int64_t start=dot(start_d,b->axis[i]);
+        const int64_t finish=dot(end_d,b->axis[i]);
+        a[i]={start,finish-start,half_at(*b,i)};
+        travel+=abs64(a[i].delta);
+    }
+    const int64_t radius=s->radius;
+    sat_obb3_sphere_hit_t hit={};
+    if(cast_inside(a,0,radius)){
+        hit.initial_overlap=1;cast_geometry(*b,a,0,hit);
+        *out=hit;*found=1;return SAT_OK;
+    }
+    // Cheap expanded-box reject, and reject motion away from the box.
+    for(int i=0;i<3;++i){
+        const int64_t start=a[i].start,finish=start+a[i].delta;
+        const int64_t bound=a[i].half+radius;
+        if((start>bound&&finish>bound)||(start<-bound&&finish<-bound)){
+            *found=0;return SAT_OK;
+        }
+    }
+    if(cast_slope(a,0)>=0){*found=0;return SAT_OK;}
+    // Find the first grid point where the convex derivative is nonnegative.
+    // If the derivative is still negative at the end, the minimum is there.
+    int64_t minimum=cast_one;
+    const bool turns=cast_slope(a,cast_one)>=0;
+    if(turns){
+        int64_t lo=0,hi=cast_one;
+        while(hi-lo>1){
+            const int64_t mid=(lo+hi)/2;
+            if(cast_slope(a,mid)<0)lo=mid;else hi=mid;
+        }
+        minimum=hi;
+    }
+    int64_t search_radius=radius;
+    if(!cast_inside(a,minimum,radius)){
+        // The continuous minimum may lie between grid points. Test its
+        // other neighbor first, then allow <= one grid step of L1 travel
+        // as a conservative grazing bound. Never inflate endpoint minima.
+        if(turns&&cast_inside(a,minimum-1,radius))--minimum;
+        else if(turns&&cast_slope(a,minimum)>0){
+            search_radius+= (travel+cast_one-1)/cast_one;
+            if(!cast_inside(a,minimum,search_radius)){
+                *found=0;return SAT_OK;
+            }
+            hit.conservative=1;
+        }else{*found=0;return SAT_OK;}
+    }
+    // The contact sublevel set is an interval, so the first inside grid
+    // point can be found by bisection even for a pass-through collision.
+    int64_t lo=0,hi=minimum;
+    if(cast_inside(a,0,search_radius))hi=0;
+    else while(hi-lo>1){
+        const int64_t mid=(lo+hi)/2;
+        if(cast_inside(a,mid,search_radius))hi=mid;else lo=mid;
+    }
+    // A grid contact can be up to one internal step late. Preserve a lower
+    // bound in the caller's Q16 fraction, while reporting finer geometry.
+    hit.t=sat_fx16_t(hi?(hi-1)/(cast_one/one):0);
+    cast_geometry(*b,a,hi,hit);
+    *out=hit;*found=1;return SAT_OK;
+}
