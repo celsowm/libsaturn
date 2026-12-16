@@ -58,6 +58,36 @@ sat_result_t sat_obb3_sphere_cast(const sat_obb3_t* box,
     const sat_sphere_t* sphere, const sat_vec3_t* end_center,
     sat_obb3_sphere_hit_t* out, uint8_t* found);
 
+#define SAT_OBB3_ROT_CAST_MAX_SAMPLES 128
+
+/* Result of a potentially nonconvex rotational sweep. hit.t is a safe
+ * lower bound on the first possible impact in Q16.16 segment time.
+ * hit.normal/point are approximate geometry at that sample. An uncertain
+ * hit (hit.conservative) must be treated as a possible contact, not a
+ * proven intersection. If budget_exhausted is set the unsearched suffix
+ * may contain an impact; do not apply an impulse using this geometry.
+ * samples is the number of rotational distance evaluations (0 for the
+ * translational fast path). */
+typedef struct sat_obb3_rot_sphere_hit {
+    sat_obb3_sphere_hit_t hit;
+    uint8_t samples, budget_exhausted;
+} sat_obb3_rot_sphere_hit_t;
+
+/* Rotate the box while sweeping the sphere. angular_delta is WORLD radians
+ * across the segment, each component in [-0.5,0.5] (Q16.16). The motion
+ * uses R(t) of normalize((t*angular_delta/2, 1)), matching the rigidbody
+ * normalized Euler orientation path in real arithmetic. Box center is
+ * fixed; subtract prescribed box translation from end_center if needed.
+ * Same numeric envelope as the translational cast. max_samples 1..128.
+ * Uses bounded conservative advancement, not a convex-minimum search.
+ * On an unresolved interval returns SAT_OK and found=1 (uncertain hit);
+ * on a certified miss only *found changes; on error all outputs unchanged.
+ * Zero angular_delta delegates to sat_obb3_sphere_cast. */
+sat_result_t sat_obb3_sphere_cast_rotating(const sat_obb3_t* box,
+    const sat_sphere_t* sphere, const sat_vec3_t* end_center,
+    const sat_vec3_t* angular_delta, uint8_t max_samples,
+    sat_obb3_rot_sphere_hit_t* out, uint8_t* found);
+
 /* 15-axis SAT, normalized axes for comparable depth. Cross axes shorter
  * than 1/1024 are skipped. Fixed-point rounding and this near-parallel
  * threshold can affect grazing contacts; not an exact geometric predicate.

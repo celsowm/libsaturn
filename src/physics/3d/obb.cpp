@@ -478,3 +478,131 @@ sat_result_t sat_obb3_sphere_cast(const sat_obb3_t* b,
     cast_geometry(*b,a,hi,hit);
     *out=hit;*found=1;return SAT_OK;
 }
+
+
+// Rotational CCD. Unlike a translating OBB, its distance function need not
+// be convex. Bound the change in distance instead of bisecting its minimum.
+namespace {
+constexpr int64_t rot_one=int64_t(1)<<30;
+// Covers Q30 Cayley matrix coefficient error, Q16 interpolated center,
+// inverse rotation and the final Q16 local projection under the envelope.
+constexpr int64_t rot_distance_error=32;
+struct rot_matrix { int64_t m[3][3]; };
+
+// Rodrigues/Cayley matrix from q=(t*omega/2,1)/|q|. No trig, no sqrt,
+// no 128-bit products. |u_i| <= 2^28, denominator >= 2^30.
+rot_matrix rot_at(const sat_vec3_t& angular,int64_t t){
+    const int64_t x=int64_t(angular.x)*t/8;
+    const int64_t y=int64_t(angular.y)*t/8;
+    const int64_t z=int64_t(angular.z)*t/8;
+    const int64_t d=rot_one+(x*x+y*y+z*z)/rot_one;
+    return {{{rot_one-2*(y*y+z*z)/d,2*(x*y-z*rot_one)/d,2*(x*z+y*rot_one)/d},
+        {2*(x*y+z*rot_one)/d,rot_one-2*(x*x+z*z)/d,2*(y*z-x*rot_one)/d},
+        {2*(x*z-y*rot_one)/d,2*(y*z+x*rot_one)/d,rot_one-2*(x*x+y*y)/d}}};
+}
+
+sat_vec3_t rot_apply(const rot_matrix& m,const sat_vec3_t& v,bool inverse){
+    sat_fx16_t r[3];
+    for(int i=0;i<3;++i){
+        const int64_t x=inverse?m.m[0][i]:m.m[i][0];
+        const int64_t y=inverse?m.m[1][i]:m.m[i][1];
+        const int64_t z=inverse?m.m[2][i]:m.m[i][2];
+        r[i]=sat_fx16_t((x*v.x+y*v.y+z*v.z)/rot_one);
+    }
+    return {r[0],r[1],r[2]};
+}
+
+int64_t ceil_length(const sat_vec3_t& v){
+    const uint64_t sq=length2(v),root=isqrt(sq);
+    return int64_t(root+(root*root<sq?1:0));
+}
+
+struct rot_sample {
+    rot_matrix matrix;
+    cast_axis a[3];
+    uint64_t sq;
+};
+rot_sample rot_eval(const sat_obb3_t& b,const sat_vec3_t& start,
+    const sat_vec3_t& delta,const sat_vec3_t& angular,int64_t t){
+    rot_sample sample={};
+    sample.matrix=rot_at(angular,t);
+    const sat_vec3_t rel=plus(start,scaled(delta,t));
+    const sat_vec3_t local_world=rot_apply(sample.matrix,rel,true);
+    for(int i=0;i<3;++i){
+        const int64_t p=dot(local_world,b.axis[i]),h=half_at(b,i);
+        sample.a[i]={p,0,h};
+        const int64_t gap=p-clamp_extent(p,h);
+        sample.sq+=uint64_t(gap*gap);
+    }
+    return sample;
+}
+void rot_geometry(const sat_obb3_t& b,const rot_sample& sample,
+    sat_obb3_sphere_hit_t& hit){
+    sat_obb3_t pose=b;
+    for(int i=0;i<3;++i)pose.axis[i]=rot_apply(sample.matrix,b.axis[i],false);
+    cast_geometry(pose,sample.a,0,hit);
+}
+}
+
+sat_result_t sat_obb3_sphere_cast_rotating(const sat_obb3_t* b,
+    const sat_sphere_t* s,const sat_vec3_t* end,const sat_vec3_t* angular,
+    uint8_t max_samples,sat_obb3_rot_sphere_hit_t* out,uint8_t* found){
+    if(!b||!s||!end||!angular||!out||!found||!valid(*b)||
+       !bounded(s->center,center_limit)||!bounded(*end,center_limit)||
+       s->radius<=0||s->radius>extent_limit||!bounded(*angular,one/2)||
+       !max_samples||max_samples>SAT_OBB3_ROT_CAST_MAX_SAMPLES)return SAT_ERR_INVALID_ARG;
+    sat_obb3_rot_sphere_hit_t result={};
+    if(!length2(*angular)){
+        uint8_t hit=0;
+        const sat_result_t r=sat_obb3_sphere_cast(b,s,end,&result.hit,&hit);
+        if(r!=SAT_OK)return r;
+        if(hit)*out=result;
+        *found=hit;return SAT_OK;
+    }
+    // The accepted basis has Gram eigenvalues <= 1+3*(1/512+1/65536).
+    // ||A^T|| <= 65/64. The ideal normalized-Euler path has angular
+    // speed <= |omega|. The relative center norm is convex along the
+    // segment and bounded by the larger endpoint norm. Therefore:
+    // |d(local(t))/dt| <= ||A^T||*(|delta|+|omega|*max(|rel|)).
+    const sat_vec3_t start=difference(s->center,b->center);
+    const sat_vec3_t finish=difference(*end,b->center);
+    const sat_vec3_t delta=difference(finish,start);
+    const int64_t start_len=ceil_length(start),end_len=ceil_length(finish);
+    const int64_t far=start_len>end_len?start_len:end_len;
+    const int64_t spin=ceil_length(*angular);
+    const int64_t linear=ceil_length(delta);
+    const int64_t speed=(65*(linear+(spin*far+one-1)/one)+63)/64;
+    const int64_t radius=s->radius;
+    const uint64_t radius_sq=uint64_t(radius*radius);
+    int64_t t=0;
+    while(result.samples<max_samples){
+        const rot_sample sample=rot_eval(*b,start,delta,*angular,t);
+        ++result.samples;
+        const int64_t distance=int64_t(isqrt(sample.sq));
+        // At t=0 the query is identical to the existing discrete predicate.
+        const bool overlap=sample.sq<=radius_sq;
+        if(distance<=radius+rot_distance_error){
+            result.hit.t=sat_fx16_t(t);
+            result.hit.initial_overlap=uint8_t(t==0&&overlap);
+            result.hit.conservative=uint8_t(!result.hit.initial_overlap);
+            rot_geometry(*b,sample,result.hit);
+            *out=result;*found=1;return SAT_OK;
+        }
+        if(t==one||!speed){*found=0;return SAT_OK;}
+        // A strictly positive lower bound on the separation at this time.
+        // No contact can occur before clearance/speed elapses. Floor the
+        // advance so never skip across the first possible impact.
+        const int64_t clearance=distance-radius-rot_distance_error;
+        const int64_t step=clearance*one/speed;
+        if(step>one-t){*found=0;return SAT_OK;}
+        if(!step||result.samples==max_samples){
+            result.hit.t=sat_fx16_t(t);
+            result.hit.conservative=1;
+            result.budget_exhausted=uint8_t(step!=0);
+            rot_geometry(*b,sample,result.hit);
+            *out=result;*found=1;return SAT_OK;
+        }
+        t+=step;
+    }
+    return SAT_ERR_CAPACITY; // unreachable: every exhausted budget returns above
+}
