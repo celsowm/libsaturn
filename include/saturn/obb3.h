@@ -45,6 +45,29 @@ sat_result_t sat_obb3_sphere_contact(const sat_obb3_t* box,
  * Ties prefer the first axis. Coincident centers use axis sign as authored. */
 sat_result_t sat_obb3_contact(const sat_obb3_t* a, const sat_obb3_t* b,
     sat_obb3_contact_t* out, uint8_t* found);
+
+#define SAT_OBB3_MANIFOLD_MAX 4
+
+typedef struct sat_obb3_manifold_point {
+    sat_vec3_t point; /* world-space midpoint of paired surface points */
+    sat_fx16_t depth; /* nonnegative point penetration */
+} sat_obb3_manifold_point_t;
+
+typedef struct sat_obb3_manifold {
+    sat_obb3_contact_t axis; /* A-to-B SAT normal, depth and feature */
+    sat_obb3_manifold_point_t points[SAT_OBB3_MANIFOLD_MAX];
+    uint8_t count;
+    uint8_t approximate; /* support midpoint fallback, not clipped geometry */
+} sat_obb3_manifold_t;
+
+/* Face contacts: clip incident quad against reference face side planes and
+ * penetration plane, then reduce deterministically to <=4 distinct points.
+ * Edge contacts: closest points of the selected finite supporting segments.
+ * A rare empty clip due to basis/rounding tolerance uses a flagged support
+ * midpoint fallback. On miss only *found changes; on error no output changes.
+ * Same numeric envelope as sat_obb3_contact. No persistent contact IDs. */
+sat_result_t sat_obb3_manifold(const sat_obb3_t* a, const sat_obb3_t* b,
+    sat_obb3_manifold_t* out, uint8_t* found);
 #ifdef __cplusplus
 }
 #endif
