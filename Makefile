@@ -778,6 +778,7 @@ HOST_TEST_EXTRA_test_orbit_camera3d := src/graphics/3d/camera/orbit.cpp src/core
 HOST_TEST_EXTRA_test_follow_camera3d := src/graphics/3d/camera/follow.cpp
 HOST_TEST_EXTRA_test_transform3d := src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_obb3_manifold := src/physics/3d/obb.cpp
+HOST_TEST_EXTRA_test_sphere3_ccd_pair := src/physics/3d/sphere_ccd.cpp src/physics/3d/obb.cpp src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_sphere3_ccd_rotating := src/physics/3d/sphere_ccd.cpp src/physics/3d/obb.cpp src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_sphere3_ccd := src/physics/3d/sphere_ccd.cpp src/physics/3d/obb.cpp src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_obb3_rot_cast := src/physics/3d/obb.cpp

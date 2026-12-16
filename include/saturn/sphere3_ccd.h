@@ -96,6 +96,44 @@ sat_result_t sat_sphere3_ccd_step_rotating(sat_rigidbody3_t* body,
     const sat_sphere3_ccd_rotating_params_t* params,
     sat_sphere3_ccd_rotating_result_t* result);
 
+/* One mutually dynamic sphere/OBB pair. The box is centered at its
+ * rigidbody position, with the supplied body-local half extents.
+ * Both bodies must have positive inverse mass. Pair material values in
+ * [0,1]; contact_slop [0,1/16] is the maximum approximate positive gap
+ * for an early impulse. max_samples 1..128 per rotational cast. */
+typedef struct sat_sphere3_ccd_pair_params {
+    sat_sphere3_ccd_params_t step;
+    sat_vec3_t box_half;
+    sat_fx16_t restitution, friction, contact_slop;
+    uint8_t max_samples;
+} sat_sphere3_ccd_pair_params_t;
+
+enum {
+    SAT_SPHERE3_CCD_PAIR_BLOCK_NONE=0,
+    SAT_SPHERE3_CCD_PAIR_BLOCK_BUDGET=1,
+    SAT_SPHERE3_CCD_PAIR_BLOCK_GAP=2
+};
+typedef struct sat_sphere3_ccd_pair_result {
+    sat_fx16_t elapsed, remaining;
+    sat_contact3_result_t last_contact; /* zero if no resolved contact */
+    uint8_t impacts, conservative_hits, exhausted, blocked_reason;
+} sat_sphere3_ccd_pair_result_t;
+
+/* Kick both bodies once, sweep their relative motion, drift both to the
+ * conservative TOI, then resolve equal/opposite impulses at a shared
+ * world point. Rebuild the OBB from the updated box orientation and
+ * re-query remaining time after each contact. The geometric rotational
+ * path uses normalized Euler, and impulses use body angular velocities.
+ * All states and outputs are transactional on error. A partial SAT_OK
+ * result may return with budget/gap block or impact exhaustion; the
+ * blocked contact has not received an impulse. Resume using the returned
+ * bodies, duration=remaining, and zero kicks. No world/island scheduling.
+ * The two mutable bodies and result must not alias each other or inputs. */
+sat_result_t sat_sphere3_ccd_step_pair(sat_rigidbody3_t* sphere_body,
+    sat_rigidbody3_t* box_body, const sat_vec3_t* sphere_delta_velocity,
+    const sat_vec3_t* box_delta_velocity, const sat_sphere3_ccd_pair_params_t* params,
+    sat_sphere3_ccd_pair_result_t* result);
+
 #ifdef __cplusplus
 }
 #endif

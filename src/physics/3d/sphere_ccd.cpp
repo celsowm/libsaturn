@@ -238,3 +238,126 @@ sat_result_t sat_sphere3_ccd_step_rotating(sat_rigidbody3_t* body,const V* kick,
     return step_impl(body,kick,colliders,angular,count,&p->step,p->start_time,
         p->contact_slop,p->max_samples,out);
 }
+
+
+namespace {
+// The rigidbody quaternion's accepted squared-length tolerance is looser
+// than the OBB basis tolerance. Normalize a copy before generating axes.
+sat_result_t dynamic_box(const sat_rigidbody3_t& body,const V& half,sat_obb3_t& out){
+    sat_rigidbody3_t unit=body;
+    sat_result_t r=sat_rigidbody3_normalize_quat(&body.orientation,&unit.orientation);
+    if(r!=SAT_OK)return r;
+    sat_mat4_t matrix;
+    r=sat_rigidbody3_model_matrix(&unit,&matrix);
+    if(r!=SAT_OK)return r;
+    return sat_obb3_from_matrix(&matrix,&half,&out);
+}
+
+sat_result_t drift_pair(sat_rigidbody3_t& sphere,sat_rigidbody3_t& box,F t){
+    const sat_result_t r=drift(sphere,t);
+    return r==SAT_OK?drift(box,t):r;
+}
+
+bool valid_body(const sat_rigidbody3_t& body){
+    sat_mat4_t matrix;
+    return body.inverse_mass>0&&inside_envelope(body.position)&&
+        angular_ok(body.angular_velocity)&&sat_rigidbody3_model_matrix(&body,&matrix)==SAT_OK;
+}
+}
+
+sat_result_t sat_sphere3_ccd_step_pair(sat_rigidbody3_t* sphere_body,
+    sat_rigidbody3_t* box_body,const V* sphere_kick,const V* box_kick,
+    const sat_sphere3_ccd_pair_params_t* p,sat_sphere3_ccd_pair_result_t* out){
+    if(!sphere_body||!box_body||sphere_body==box_body||!sphere_kick||!box_kick||!p||!out||
+       !valid_body(*sphere_body)||!valid_body(*box_body)||
+       p->step.radius<=0||p->step.radius>radius_limit||p->step.duration<=0||p->step.duration>one||
+       p->step.bounce_threshold<0||p->step.separation_bias<0||p->step.separation_bias>one/64||
+       !p->step.max_impacts||p->step.max_impacts>SAT_SPHERE3_CCD_MAX_IMPACTS||
+       !fraction(p->restitution)||!fraction(p->friction)||p->contact_slop<0||
+       p->contact_slop>one/16||!p->max_samples||
+       p->max_samples>SAT_OBB3_ROT_CAST_MAX_SAMPLES)return SAT_ERR_INVALID_ARG;
+    sat_obb3_t box;
+    if(dynamic_box(*box_body,p->box_half,box)!=SAT_OK)return SAT_ERR_INVALID_ARG;
+    sat_rigidbody3_t ball=*sphere_body,car=*box_body;
+    if(!add(ball.velocity,*sphere_kick,ball.velocity)||
+       !add(car.velocity,*box_kick,car.velocity))return SAT_ERR_CAPACITY;
+    sat_sphere3_ccd_pair_result_t result={};
+    result.remaining=p->step.duration;
+    const V zero={};
+    while(result.remaining>0){
+        sat_result_t r=dynamic_box(car,p->box_half,box);
+        if(r!=SAT_OK)return r;
+        V sphere_end,box_end,relative_end;
+        const V box_delta=scaled(car.velocity,result.remaining);
+        if(!add(ball.position,scaled(ball.velocity,result.remaining),sphere_end)||
+           !add(car.position,box_delta,box_end)||!inside_envelope(sphere_end)||
+           !inside_envelope(box_end)||!sub(sphere_end,box_delta,relative_end)||
+           !inside_envelope(relative_end))return SAT_ERR_CAPACITY;
+        const V angular_delta=scaled(car.angular_velocity,result.remaining);
+        const bool rotates=spinning(angular_delta);
+        const sat_sphere_t sphere={ball.position,p->step.radius};
+        sat_obb3_rot_sphere_hit_t hit={};
+        uint8_t found=0;
+        // Zero angular delta delegates to the exact translational cast.
+        r=sat_obb3_sphere_cast_rotating(&box,&sphere,&relative_end,&angular_delta,
+            p->max_samples,&hit,&found);
+        if(r!=SAT_OK)return r;
+        if(found&&!rotates&&hit.hit.initial_overlap){
+            sat_obb3_contact_t contact={};
+            uint8_t overlapping=0;
+            r=sat_obb3_sphere_contact(&box,&sphere,&contact,nullptr,&overlapping);
+            if(r!=SAT_OK)return r;
+            if(!overlapping)return SAT_ERR_CAPACITY;
+            // With fixed orientation and linear relative motion, a
+            // separating/tangential touch cannot re-enter the box.
+            if(!contact.depth&&!closing(ball.velocity,car.velocity,contact.normal))found=0;
+        }
+        if(!found){
+            r=drift_pair(ball,car,result.remaining);
+            if(r!=SAT_OK)return r;
+            result.elapsed=p->step.duration;result.remaining=0;break;
+        }
+        if(result.impacts==p->step.max_impacts){result.exhausted=1;break;}
+        const F advance=F(int64_t(result.remaining)*hit.hit.t/one);
+        r=drift_pair(ball,car,advance);
+        if(r!=SAT_OK)return r;
+        result.elapsed+=advance;
+        result.remaining-=advance;
+        if(hit.budget_exhausted){
+            result.blocked_reason=SAT_SPHERE3_CCD_PAIR_BLOCK_BUDGET;break;
+        }
+
+        // Rebuild the actual pose and sample contact geometry at the
+        // rounded-down drift time. Both bodies have been advanced together.
+        r=dynamic_box(car,p->box_half,box);
+        if(r!=SAT_OK)return r;
+        const sat_sphere_t at_impact={ball.position,p->step.radius};
+        sat_obb3_rot_sphere_sample_t sample={};
+        r=sat_obb3_sphere_rotating_sample(&box,&at_impact,&zero,0,&sample);
+        if(r!=SAT_OK)return r;
+        if(sample.signed_gap>p->contact_slop){
+            result.blocked_reason=SAT_SPHERE3_CCD_PAIR_BLOCK_GAP;break;
+        }
+        sat_contact3_constraint_t contact={};
+        contact.normal=sample.normal;
+        // Share a single radial sphere surface point for both impulses.
+        // Normal force has no intended sphere torque, but a box lever
+        // arm can generate torque on the now-dynamic box.
+        if(!sub(ball.position,scaled(sample.normal,p->step.radius),contact.point)||
+           !narrow(int64_t(sample.signed_gap<0?-sample.signed_gap:0)+
+               p->step.separation_bias,contact.depth))return SAT_ERR_CAPACITY;
+        contact.restitution=p->restitution;
+        contact.friction=p->friction;
+        contact.bounce_threshold=p->step.bounce_threshold;
+        contact.correction_fraction=SAT_FX16_ONE;
+        // Use the stored physical angular velocities for the impulse.
+        // The normalized-Euler path is an integration approximation,
+        // not an artificial damping of either body's angular momentum.
+        r=sat_contact3_solve(&car,&ball,&contact,&result.last_contact);
+        if(r!=SAT_OK)return r;
+        if(!inside_envelope(ball.position)||!inside_envelope(car.position))return SAT_ERR_CAPACITY;
+        ++result.impacts;
+        if(hit.hit.conservative||sample.signed_gap>0)++result.conservative_hits;
+    }
+    *sphere_body=ball;*box_body=car;*out=result;return SAT_OK;
+}
