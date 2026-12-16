@@ -39,6 +39,25 @@ sat_result_t sat_obb3_sphere_contact(const sat_obb3_t* box,
     const sat_sphere_t* sphere, sat_obb3_contact_t* out,
     sat_vec3_t* optional_box_point, uint8_t* found);
 
+/* Translational sphere sweep against a fixed-orientation OBB. t is a
+ * conservative Q16.16 fraction of the segment from sphere->center to
+ * end_center (both within the center envelope). Normal points box-to-sphere.
+ * point and normal approximate the contact at internal Q0.24 time, rather
+ * than at the rounded-down t. initial_overlap includes initial touching.
+ * conservative is set for possible sub-grid grazing hits (may be near misses).
+ * For a translating box, subtract its displacement from end_center and
+ * translate the reported point by the box motion at impact. No angular CCD.
+ * On miss only *found changes; on invalid input no output changes. */
+typedef struct sat_obb3_sphere_hit {
+    sat_fx16_t t;
+    sat_vec3_t point, normal;
+    uint8_t initial_overlap, conservative;
+} sat_obb3_sphere_hit_t;
+
+sat_result_t sat_obb3_sphere_cast(const sat_obb3_t* box,
+    const sat_sphere_t* sphere, const sat_vec3_t* end_center,
+    sat_obb3_sphere_hit_t* out, uint8_t* found);
+
 /* 15-axis SAT, normalized axes for comparable depth. Cross axes shorter
  * than 1/1024 are skipped. Fixed-point rounding and this near-parallel
  * threshold can affect grazing contacts; not an exact geometric predicate.
@@ -72,3 +91,4 @@ sat_result_t sat_obb3_manifold(const sat_obb3_t* a, const sat_obb3_t* b,
 }
 #endif
 #endif
+
