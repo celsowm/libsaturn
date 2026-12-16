@@ -122,6 +122,46 @@ sat_result_t sat_obb3_sphere_rotating_sample(const sat_obb3_t* box,
 sat_result_t sat_obb3_contact(const sat_obb3_t* a, const sat_obb3_t* b,
     sat_obb3_contact_t* out, uint8_t* found);
 
+/* Strongest sampled SAT axis (same feature numbering as contact).
+ * signed_gap > 0 is a projected separating gap, NOT Euclidean distance;
+ * <= 0 is a candidate overlap/touch under the accepted basis tolerance.
+ * Available even for separated boxes. No output change on invalid input. */
+typedef struct sat_obb3_separation {
+    sat_vec3_t normal;
+    sat_fx16_t signed_gap;
+    uint8_t feature;
+} sat_obb3_separation_t;
+sat_result_t sat_obb3_separation(const sat_obb3_t* a,const sat_obb3_t* b,
+    sat_obb3_separation_t* out);
+
+typedef struct sat_obb3_cast_hit {
+    sat_fx16_t t; /* conservative lower bound, Q16 fraction of segment */
+    sat_obb3_separation_t axis; /* approximate geometry at t */
+    uint8_t initial_overlap, conservative, samples, budget_exhausted;
+} sat_obb3_cast_hit_t;
+
+/* Swept SAT for two translating fixed-orientation boxes. End centers
+ * must fit the existing envelope. Outward-rounded entry/exit fractions
+ * may report a sub-grid near miss; future candidates are conservative.
+ * No persistent manifold; query actual contact at the advanced pose.
+ * samples=0, budget_exhausted=0. On miss only found changes; invalid
+ * input leaves all outputs unchanged. */
+sat_result_t sat_obb3_cast(const sat_obb3_t* a,const sat_obb3_t* b,
+    const sat_vec3_t* end_a,const sat_vec3_t* end_b,
+    sat_obb3_cast_hit_t* out,uint8_t* found);
+
+/* Two boxes may translate and rotate simultaneously. World angular
+ * deltas per segment, each component in [-0.5,0.5] Q16 radians.
+ * Uses normalized Euler paths and conservative advancement on separating
+ * projections. max_samples 1..128; zero spin delegates to swept SAT.
+ * Unresolved search gives found=1 and budget_exhausted=1 (not a proven
+ * contact, do not use for impulses). Other future hits may be near
+ * misses. On certified miss only found changes; on error none change. */
+sat_result_t sat_obb3_cast_rotating(const sat_obb3_t* a,const sat_obb3_t* b,
+    const sat_vec3_t* end_a,const sat_vec3_t* end_b,
+    const sat_vec3_t* angular_a,const sat_vec3_t* angular_b,uint8_t max_samples,
+    sat_obb3_cast_hit_t* out,uint8_t* found);
+
 #define SAT_OBB3_MANIFOLD_MAX 4
 
 typedef struct sat_obb3_manifold_point {
