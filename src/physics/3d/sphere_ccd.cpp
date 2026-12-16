@@ -1,0 +1,166 @@
+#include "saturn/sphere3_ccd.h"
+#include <stdint.h>
+
+namespace {
+constexpr int64_t one=65536, center_limit=1024*one, radius_limit=128*one;
+using V=sat_vec3_t;
+using F=sat_fx16_t;
+bool narrow(int64_t v,F& out){
+    if(v<INT32_MIN||v>INT32_MAX)return false;
+    out=F(v);return true;
+}
+bool add(const V& a,const V& b,V& out){
+    return narrow(int64_t(a.x)+b.x,out.x)&&narrow(int64_t(a.y)+b.y,out.y)&&
+        narrow(int64_t(a.z)+b.z,out.z);
+}
+bool sub(const V& a,const V& b,V& out){
+    return narrow(int64_t(a.x)-b.x,out.x)&&narrow(int64_t(a.y)-b.y,out.y)&&
+        narrow(int64_t(a.z)-b.z,out.z);
+}
+V scaled(const V& v,F t){
+    return {F(int64_t(v.x)*t/one),F(int64_t(v.y)*t/one),F(int64_t(v.z)*t/one)};
+}
+bool inside_envelope(const V& v){
+    return v.x>=-center_limit&&v.x<=center_limit&&v.y>=-center_limit&&
+        v.y<=center_limit&&v.z>=-center_limit&&v.z<=center_limit;
+}
+bool fraction(F v){return v>=0&&v<=one;}
+bool angular_ok(const V& v){
+    return v.x>=-one/2&&v.x<=one/2&&v.y>=-one/2&&v.y<=one/2&&
+        v.z>=-one/2&&v.z<=one/2;
+}
+bool pose(const sat_sphere3_ccd_collider_t& c,F t,sat_obb3_t& box){
+    box=c.box;
+    return add(c.box.center,scaled(c.velocity,t),box.center)&&inside_envelope(box.center);
+}
+// Drift for a fractional tick using the same quaternion integration as the
+// published rigidbody API. Never change the per-tick linear/angular speeds.
+sat_result_t drift(sat_rigidbody3_t& body,F t){
+    if(!t)return SAT_OK;
+    sat_rigidbody3_t next=body;
+    next.velocity=scaled(body.velocity,t);
+    next.angular_velocity=scaled(body.angular_velocity,t);
+    const V zero={};
+    const sat_result_t r=sat_rigidbody3_step(&next,&zero);
+    if(r!=SAT_OK)return r;
+    if(!inside_envelope(next.position))return SAT_ERR_CAPACITY;
+    next.velocity=body.velocity;next.angular_velocity=body.angular_velocity;
+    body=next;return SAT_OK;
+}
+// Use the actual radial sphere surface rather than a box point at the
+// finer internal TOI. A normal impulse should not spin an ideal sphere.
+bool closing(const V& sphere,const V& box,const V& normal){
+    return (int64_t(sphere.x)-box.x)*normal.x+
+        (int64_t(sphere.y)-box.y)*normal.y+
+        (int64_t(sphere.z)-box.z)*normal.z<0;
+}
+struct candidate {
+    sat_obb3_sphere_hit_t hit;
+    F depth, advance;
+    uint16_t index;
+};
+}
+
+sat_result_t sat_sphere3_ccd_step(sat_rigidbody3_t* body,const V* kick,
+    const sat_sphere3_ccd_collider_t* colliders,uint16_t count,
+    const sat_sphere3_ccd_params_t* p,sat_sphere3_ccd_result_t* out){
+    if(!body||!kick||!p||!out||(count&&!colliders)||
+       count>SAT_SPHERE3_CCD_MAX_COLLIDERS||
+       p->radius<=0||p->radius>radius_limit||p->duration<=0||
+       p->duration>one||p->bounce_threshold<0||p->separation_bias<0||
+       p->separation_bias>one/64||!p->max_impacts||
+       p->max_impacts>SAT_SPHERE3_CCD_MAX_IMPACTS||
+       body->inverse_mass<=0||!inside_envelope(body->position)||
+       !angular_ok(body->angular_velocity))return SAT_ERR_INVALID_ARG;
+    sat_mat4_t matrix;
+    if(sat_rigidbody3_model_matrix(body,&matrix)!=SAT_OK)return SAT_ERR_INVALID_ARG;
+    // Eager validation also covers colliders not reached before budget
+    // exhaustion. The collider sweep stays within the envelope by convexity.
+    const sat_sphere_t initial={body->position,p->radius};
+    for(uint16_t i=0;i<count;++i){
+        const auto& c=colliders[i];
+        sat_obb3_contact_t contact;uint8_t found;
+        sat_obb3_t end;
+        if(!fraction(c.restitution)||!fraction(c.friction)||
+           !pose(c,p->duration,end)||
+           sat_obb3_sphere_contact(&c.box,&initial,&contact,nullptr,&found)!=SAT_OK)
+            return SAT_ERR_INVALID_ARG;
+    }
+
+    sat_rigidbody3_t ball=*body;
+    if(!add(ball.velocity,*kick,ball.velocity))return SAT_ERR_CAPACITY;
+    sat_sphere3_ccd_result_t result={};
+    result.last_collider=SAT_SPHERE3_CCD_NO_COLLIDER;
+    result.remaining=p->duration;
+    while(result.remaining>0){
+        V endpoint;
+        if(!add(ball.position,scaled(ball.velocity,result.remaining),endpoint)||
+           !inside_envelope(endpoint))return SAT_ERR_CAPACITY;
+        const sat_sphere_t sphere={ball.position,p->radius};
+        candidate best={};bool any=false;
+        for(uint16_t i=0;i<count;++i){
+            const auto& c=colliders[i];
+            sat_obb3_t box,box_end;
+            V displacement,relative_end;
+            if(!pose(c,result.elapsed,box)||!pose(c,p->duration,box_end)||
+               !sub(box_end.center,box.center,displacement)||
+               !sub(endpoint,displacement,relative_end)||
+               !inside_envelope(relative_end))return SAT_ERR_CAPACITY;
+            candidate next={};uint8_t found=0;
+            sat_result_t r=sat_obb3_sphere_cast(&box,&sphere,&relative_end,&next.hit,&found);
+            if(r!=SAT_OK)return r;
+            if(!found)continue;
+            if(next.hit.initial_overlap){
+                sat_obb3_contact_t contact;
+                r=sat_obb3_sphere_contact(&box,&sphere,&contact,nullptr,&found);
+                if(r!=SAT_OK)return r;
+                if(!found)return SAT_ERR_CAPACITY;
+                next.depth=contact.depth;
+                next.hit.normal=contact.normal;
+                // Tangent/separating touches cannot re-enter a convex box
+                // with constant relative translation. Do correct penetration.
+                if(!next.depth&&!closing(ball.velocity,c.velocity,next.hit.normal))continue;
+            }
+            next.index=i;
+            next.advance=F(int64_t(result.remaining)*next.hit.t/one);
+            // Compare normalized TOIs before rounding the partial tick.
+            if(!any||next.hit.t<best.hit.t){best=next;any=true;}
+        }
+        if(!any){
+            const sat_result_t r=drift(ball,result.remaining);
+            if(r!=SAT_OK)return r;
+            result.elapsed=p->duration;result.remaining=0;break;
+        }
+        // Never drift unchecked after reaching the impact budget.
+        if(result.impacts==p->max_impacts){result.exhausted=1;break;}
+        sat_result_t r=drift(ball,best.advance);
+        if(r!=SAT_OK)return r;
+        result.elapsed+=best.advance;
+        result.remaining-=best.advance;
+
+        const auto& c=colliders[best.index];
+        sat_obb3_t current;
+        if(!pose(c,result.elapsed,current))return SAT_ERR_CAPACITY;
+        sat_rigidbody3_t kinematic={};
+        const V zero={};
+        r=sat_rigidbody3_init(&kinematic,0,&zero);
+        if(r!=SAT_OK)return r;
+        kinematic.position=current.center;
+        kinematic.velocity=c.velocity;
+        sat_contact3_constraint_t contact={};
+        contact.normal=best.hit.normal;
+        if(!sub(ball.position,scaled(contact.normal,p->radius),contact.point)||
+           !narrow(int64_t(best.depth)+p->separation_bias,contact.depth))
+            return SAT_ERR_CAPACITY;
+        contact.restitution=c.restitution;contact.friction=c.friction;
+        contact.bounce_threshold=p->bounce_threshold;
+        contact.correction_fraction=SAT_FX16_ONE;
+        r=sat_contact3_solve(&kinematic,&ball,&contact,nullptr);
+        if(r!=SAT_OK)return r;
+        if(!inside_envelope(ball.position))return SAT_ERR_CAPACITY;
+        ++result.impacts;
+        if(best.hit.conservative)++result.conservative_hits;
+        result.last_collider=best.index;
+    }
+    *body=ball;*out=result;return SAT_OK;
+}
