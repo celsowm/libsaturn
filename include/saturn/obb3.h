@@ -88,6 +88,33 @@ sat_result_t sat_obb3_sphere_cast_rotating(const sat_obb3_t* box,
     const sat_vec3_t* angular_delta, uint8_t max_samples,
     sat_obb3_rot_sphere_hit_t* out, uint8_t* found);
 
+/* Same rotating cast, restricted to [start_time,start_time+duration]
+ * of the original normalized Euler tick. Times are Q16.16; duration>0,
+ * start_time>=0, sum<=1. angular_delta is the full-tick parameter.
+ * box.axis is the original basis at time zero, box.center is the center
+ * at the interval start. Sphere centers are relative to that fixed center
+ * as in the original cast. Returned hit.t is normalized to the interval.
+ * This preserves the prescribed path across successive impact queries. */
+sat_result_t sat_obb3_sphere_cast_rotating_interval(const sat_obb3_t* box,
+    const sat_sphere_t* sphere, const sat_vec3_t* end_center,
+    const sat_vec3_t* angular_delta, sat_fx16_t start_time,
+    sat_fx16_t duration, uint8_t max_samples,
+    sat_obb3_rot_sphere_hit_t* out, uint8_t* found);
+
+/* Approximate signed gap and closest geometry at an absolute tick time.
+ * signed_gap <= 0 indicates touching/penetration; positive is separation.
+ * Uses the same projected model as the rotating cast. box.center and
+ * sphere.center are their positions at time; box.axis is the time-zero
+ * basis. All numeric limits remain unchanged; invalid input leaves out
+ * unchanged. Geometry is available even when the sphere is separated. */
+typedef struct sat_obb3_rot_sphere_sample {
+    sat_vec3_t point, normal;
+    sat_fx16_t signed_gap;
+} sat_obb3_rot_sphere_sample_t;
+sat_result_t sat_obb3_sphere_rotating_sample(const sat_obb3_t* box,
+    const sat_sphere_t* sphere, const sat_vec3_t* angular_delta,
+    sat_fx16_t time, sat_obb3_rot_sphere_sample_t* out);
+
 /* 15-axis SAT, normalized axes for comparable depth. Cross axes shorter
  * than 1/1024 are skipped. Fixed-point rounding and this near-parallel
  * threshold can affect grazing contacts; not an exact geometric predicate.

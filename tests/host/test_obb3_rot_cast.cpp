@@ -83,6 +83,23 @@ int main(){
     assert(h.hit.t<=expected*F&&expected*F-h.hit.t<100);
     assert(!h.budget_exhausted&&h.hit.conservative&&!h.hit.initial_overlap);
     assert(h.hit.normal.z<0);
+    // Query a suffix of the SAME trajectory rather than restarting the
+    // Euler rotation at the interval boundary. Convert normalized TOI
+    // back to the original tick and compare to the independent oracle.
+    sat_obb3_rot_sphere_hit_t interval={};uint8_t interval_found=0;
+    assert(sat_obb3_sphere_cast_rotating_interval(&blade,&s,&end,&yaw,
+        F/4,F/2,128,&interval,&interval_found)==SAT_OK&&interval_found);
+    const double absolute=0.25+0.5*double(interval.hit.t)/F;
+    assert(absolute<=expected&&expected-absolute<0.002);
+    // An interval wholly after the rotation-only crossing is a miss.
+    interval_found=77;interval.hit.t=999;
+    assert(sat_obb3_sphere_cast_rotating_interval(&blade,&s,&end,&yaw,
+        3*F/4,F/4,128,&interval,&interval_found)==SAT_OK&&!interval_found);
+    assert(interval.hit.t==999);
+    interval_found=77;
+    assert(sat_obb3_sphere_cast_rotating_interval(&blade,&s,&end,&yaw,
+        F/2,F,128,&interval,&interval_found)==SAT_ERR_INVALID_ARG);
+    assert(interval.hit.t==999&&interval_found==77);
     // Opposite spin misses the same stationary sphere.
     sat_vec3_t reverse={0,-F/2,0};
     miss(blade,s,end,reverse);
