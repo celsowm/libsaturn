@@ -58,16 +58,33 @@ struct candidate {
     sat_obb3_sphere_hit_t hit;
     F depth, advance;
     uint16_t index;
+    uint8_t rotating, blocked;
 };
+bool spinning(const V& v){return v.x||v.y||v.z;}
+
+// q(t)=normalize((t*omega/2,1)) has instantaneous world angular
+// velocity omega/(1+|t*omega/2|^2), not a constant angular velocity.
+V instantaneous_spin(const V& omega,F time){
+    const int64_t x=int64_t(omega.x)*time/(2*one);
+    const int64_t y=int64_t(omega.y)*time/(2*one);
+    const int64_t z=int64_t(omega.z)*time/(2*one);
+    const int64_t den=one*one+x*x+y*y+z*z;
+    return {F(int64_t(omega.x)*one*one/den),F(int64_t(omega.y)*one*one/den),
+        F(int64_t(omega.z)*one*one/den)};
 }
 
-sat_result_t sat_sphere3_ccd_step(sat_rigidbody3_t* body,const V* kick,
-    const sat_sphere3_ccd_collider_t* colliders,uint16_t count,
-    const sat_sphere3_ccd_params_t* p,sat_sphere3_ccd_result_t* out){
+
+sat_result_t step_impl(sat_rigidbody3_t* body,const V* kick,
+    const sat_sphere3_ccd_collider_t* colliders,const V* angular,uint16_t count,
+    const sat_sphere3_ccd_params_t* p,F start_time,F contact_slop,
+    uint8_t max_samples,sat_sphere3_ccd_rotating_result_t* out){
     if(!body||!kick||!p||!out||(count&&!colliders)||
        count>SAT_SPHERE3_CCD_MAX_COLLIDERS||
        p->radius<=0||p->radius>radius_limit||p->duration<=0||
-       p->duration>one||p->bounce_threshold<0||p->separation_bias<0||
+       p->duration>one||start_time<0||int64_t(start_time)+p->duration>one||
+       contact_slop<0||contact_slop>one/16||
+       !max_samples||max_samples>SAT_OBB3_ROT_CAST_MAX_SAMPLES||
+       p->bounce_threshold<0||p->separation_bias<0||
        p->separation_bias>one/64||!p->max_impacts||
        p->max_impacts>SAT_SPHERE3_CCD_MAX_IMPACTS||
        body->inverse_mass<=0||!inside_envelope(body->position)||
@@ -80,16 +97,19 @@ sat_result_t sat_sphere3_ccd_step(sat_rigidbody3_t* body,const V* kick,
     for(uint16_t i=0;i<count;++i){
         const auto& c=colliders[i];
         sat_obb3_contact_t contact;uint8_t found;
-        sat_obb3_t end;
+        sat_obb3_t begin,end;
         if(!fraction(c.restitution)||!fraction(c.friction)||
-           !pose(c,p->duration,end)||
+           (angular&&!angular_ok(angular[i]))||!pose(c,start_time,begin)||
+           !pose(c,start_time+p->duration,end)||
            sat_obb3_sphere_contact(&c.box,&initial,&contact,nullptr,&found)!=SAT_OK)
             return SAT_ERR_INVALID_ARG;
     }
 
     sat_rigidbody3_t ball=*body;
     if(!add(ball.velocity,*kick,ball.velocity))return SAT_ERR_CAPACITY;
-    sat_sphere3_ccd_result_t result={};
+    sat_sphere3_ccd_rotating_result_t full={};
+    full.blocked_collider=SAT_SPHERE3_CCD_NO_COLLIDER;
+    auto& result=full.step;
     result.last_collider=SAT_SPHERE3_CCD_NO_COLLIDER;
     result.remaining=p->duration;
     while(result.remaining>0){
@@ -102,15 +122,26 @@ sat_result_t sat_sphere3_ccd_step(sat_rigidbody3_t* body,const V* kick,
             const auto& c=colliders[i];
             sat_obb3_t box,box_end;
             V displacement,relative_end;
-            if(!pose(c,result.elapsed,box)||!pose(c,p->duration,box_end)||
+            if(!pose(c,start_time+result.elapsed,box)||!pose(c,start_time+p->duration,box_end)||
                !sub(box_end.center,box.center,displacement)||
                !sub(endpoint,displacement,relative_end)||
                !inside_envelope(relative_end))return SAT_ERR_CAPACITY;
             candidate next={};uint8_t found=0;
-            sat_result_t r=sat_obb3_sphere_cast(&box,&sphere,&relative_end,&next.hit,&found);
+            sat_result_t r;
+            if(angular&&spinning(angular[i])){
+                sat_obb3_rot_sphere_hit_t rotating={};
+                r=sat_obb3_sphere_cast_rotating_interval(&box,&sphere,&relative_end,
+                    &angular[i],start_time+result.elapsed,result.remaining,
+                    max_samples,&rotating,&found);
+                next.hit=rotating.hit;
+                next.rotating=1;
+                next.blocked=rotating.budget_exhausted;
+            }else{
+                r=sat_obb3_sphere_cast(&box,&sphere,&relative_end,&next.hit,&found);
+            }
             if(r!=SAT_OK)return r;
             if(!found)continue;
-            if(next.hit.initial_overlap){
+            if(!next.rotating&&next.hit.initial_overlap){
                 sat_obb3_contact_t contact;
                 r=sat_obb3_sphere_contact(&box,&sphere,&contact,nullptr,&found);
                 if(r!=SAT_OK)return r;
@@ -140,13 +171,36 @@ sat_result_t sat_sphere3_ccd_step(sat_rigidbody3_t* body,const V* kick,
 
         const auto& c=colliders[best.index];
         sat_obb3_t current;
-        if(!pose(c,result.elapsed,current))return SAT_ERR_CAPACITY;
+        const F absolute=start_time+result.elapsed;
+        if(!pose(c,absolute,current))return SAT_ERR_CAPACITY;
+        if(best.blocked){
+            full.blocked_collider=best.index;
+            full.blocked_reason=SAT_SPHERE3_CCD_ROT_BLOCK_BUDGET;
+            break;
+        }
+        if(best.rotating){
+            // Re-evaluate at the actual rounded-down drift time rather
+            // than applying stale geometry from the finer sweep sample.
+            const sat_sphere_t at_impact={ball.position,p->radius};
+            sat_obb3_rot_sphere_sample_t sample={};
+            r=sat_obb3_sphere_rotating_sample(&current,&at_impact,
+                &angular[best.index],absolute,&sample);
+            if(r!=SAT_OK)return r;
+            if(sample.signed_gap>contact_slop){
+                full.blocked_collider=best.index;
+                full.blocked_reason=SAT_SPHERE3_CCD_ROT_BLOCK_GAP;
+                break;
+            }
+            best.hit.normal=sample.normal;
+            best.depth=sample.signed_gap<0?-sample.signed_gap:0;
+        }
         sat_rigidbody3_t kinematic={};
         const V zero={};
         r=sat_rigidbody3_init(&kinematic,0,&zero);
         if(r!=SAT_OK)return r;
         kinematic.position=current.center;
         kinematic.velocity=c.velocity;
+        if(best.rotating)kinematic.angular_velocity=instantaneous_spin(angular[best.index],absolute);
         sat_contact3_constraint_t contact={};
         contact.normal=best.hit.normal;
         if(!sub(ball.position,scaled(contact.normal,p->radius),contact.point)||
@@ -162,5 +216,25 @@ sat_result_t sat_sphere3_ccd_step(sat_rigidbody3_t* body,const V* kick,
         if(best.hit.conservative)++result.conservative_hits;
         result.last_collider=best.index;
     }
-    *body=ball;*out=result;return SAT_OK;
+    *body=ball;*out=full;return SAT_OK;
+}
+}
+
+sat_result_t sat_sphere3_ccd_step(sat_rigidbody3_t* body,const V* kick,
+    const sat_sphere3_ccd_collider_t* colliders,uint16_t count,
+    const sat_sphere3_ccd_params_t* p,sat_sphere3_ccd_result_t* out){
+    if(!out)return SAT_ERR_INVALID_ARG;
+    sat_sphere3_ccd_rotating_result_t result={};
+    const sat_result_t r=step_impl(body,kick,colliders,nullptr,count,p,
+        0,0,SAT_OBB3_ROT_CAST_MAX_SAMPLES,&result);
+    if(r==SAT_OK)*out=result.step;
+    return r;
+}
+
+sat_result_t sat_sphere3_ccd_step_rotating(sat_rigidbody3_t* body,const V* kick,
+    const sat_sphere3_ccd_collider_t* colliders,const V* angular,uint16_t count,
+    const sat_sphere3_ccd_rotating_params_t* p,sat_sphere3_ccd_rotating_result_t* out){
+    if(!p||(count&&!angular))return SAT_ERR_INVALID_ARG;
+    return step_impl(body,kick,colliders,angular,count,&p->step,p->start_time,
+        p->contact_slop,p->max_samples,out);
 }

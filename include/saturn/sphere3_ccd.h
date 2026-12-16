@@ -55,6 +55,47 @@ sat_result_t sat_sphere3_ccd_step(sat_rigidbody3_t* body,
     const sat_sphere3_ccd_collider_t* colliders, uint16_t count,
     const sat_sphere3_ccd_params_t* params, sat_sphere3_ccd_result_t* result);
 
+/* Rotating variant uses a parallel array of world angular parameters,
+ * one per collider, each component in [-0.5,0.5] rad/tick. Both collider
+ * positions and bases are authored at time zero of the original tick.
+ * start_time + step.duration <= 1. Resume with the SAME collider arrays,
+ * increase start_time by elapsed, set duration=remaining and kick=0.
+ * The full-tick normalized Euler trajectory is independent of impact order.
+ * max_samples 1..128 per rotational cast, contact_slop [0,1/16] permits
+ * early conservative impulses only within that approximate signed gap;
+ * separation_bias >=64 raw units is recommended for rotating contacts. */
+typedef struct sat_sphere3_ccd_rotating_params {
+    sat_sphere3_ccd_params_t step;
+    sat_fx16_t start_time, contact_slop;
+    uint8_t max_samples;
+} sat_sphere3_ccd_rotating_params_t;
+
+enum {
+    SAT_SPHERE3_CCD_ROT_BLOCK_NONE=0,
+    SAT_SPHERE3_CCD_ROT_BLOCK_BUDGET=1,
+    SAT_SPHERE3_CCD_ROT_BLOCK_GAP=2
+};
+typedef struct sat_sphere3_ccd_rotating_result {
+    sat_sphere3_ccd_result_t step;
+    uint16_t blocked_collider; /* NO_COLLIDER if no rotational block */
+    uint8_t blocked_reason;
+} sat_sphere3_ccd_rotating_result_t;
+
+/* Same transaction and budget semantics as the translational step.
+ * A rotational query that exhausts its sample budget, or has a sample
+ * too far from contact at the conservative drift time, causes a partial
+ * SAT_OK result with blocked_reason set and no speculative impulse.
+ * Contact response uses instantaneous angular surface velocity.
+ * Nonzero remaining means the caller must handle a partial tick; check
+ * both step.exhausted and blocked_reason. No dynamic/dynamic interaction.
+ * Angular array may be NULL only when count=0; inputs/outputs disjoint. */
+sat_result_t sat_sphere3_ccd_step_rotating(sat_rigidbody3_t* body,
+    const sat_vec3_t* delta_velocity,
+    const sat_sphere3_ccd_collider_t* colliders,
+    const sat_vec3_t* angular_velocities, uint16_t count,
+    const sat_sphere3_ccd_rotating_params_t* params,
+    sat_sphere3_ccd_rotating_result_t* result);
+
 #ifdef __cplusplus
 }
 #endif

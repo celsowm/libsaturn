@@ -3,8 +3,7 @@
 `sat_obb3_sphere_cast_rotating` extends the linear sphere cast to a box
 that rotates while the sphere moves. It detects rotational-only impacts
 that a discrete endpoint test or a frozen-orientation sweep can miss.
-It is a narrow-phase query, not yet integrated into the multi-impact
-sphere step.
+It is a narrow-phase query. See [the rotating multi-impact step](physics3-rotating-sphere-step.md) for the integrated simulation API.
 
 ## Motion and API
 
@@ -113,8 +112,8 @@ comparison uses an independent double-precision axis-angle reference
 and brackets sampled contacts. This reference is not a proof of
 absence of arbitrarily short grazing contacts.
 
-Next: integrate rotating kinematic shapes and their angular surface
-velocities into the multi-impact sphere tick, then measure SH-2 sample
+Rotating kinematic shapes and their angular surface velocities are integrated
+in the rotating multi-impact sphere tick. Next: measure SH-2 sample
 cost and stack usage. The rotational path has a bounded work budget but
 no measured hardware timing yet. Multiple mutually dynamic bodies and
 rotating OBB-vs-OBB CCD are not included.

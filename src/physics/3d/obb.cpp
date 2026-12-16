@@ -491,10 +491,12 @@ struct rot_matrix { int64_t m[3][3]; };
 
 // Rodrigues/Cayley matrix from q=(t*omega/2,1)/|q|. No trig, no sqrt,
 // no 128-bit products. |u_i| <= 2^28, denominator >= 2^30.
-rot_matrix rot_at(const sat_vec3_t& angular,int64_t t){
-    const int64_t x=int64_t(angular.x)*t/8;
-    const int64_t y=int64_t(angular.y)*t/8;
-    const int64_t z=int64_t(angular.z)*t/8;
+// Absolute tick time is Q32, avoiding a second Q16 time rounding
+// when an interval is a fractional part of the original trajectory.
+rot_matrix rot_at(const sat_vec3_t& angular,int64_t time32){
+    const int64_t x=int64_t(angular.x)*time32/(8*one);
+    const int64_t y=int64_t(angular.y)*time32/(8*one);
+    const int64_t z=int64_t(angular.z)*time32/(8*one);
     const int64_t d=rot_one+(x*x+y*y+z*z)/rot_one;
     return {{{rot_one-2*(y*y+z*z)/d,2*(x*y-z*rot_one)/d,2*(x*z+y*rot_one)/d},
         {2*(x*y+z*rot_one)/d,rot_one-2*(x*x+z*z)/d,2*(y*z-x*rot_one)/d},
@@ -523,9 +525,9 @@ struct rot_sample {
     uint64_t sq;
 };
 rot_sample rot_eval(const sat_obb3_t& b,const sat_vec3_t& start,
-    const sat_vec3_t& delta,const sat_vec3_t& angular,int64_t t){
+    const sat_vec3_t& delta,const sat_vec3_t& angular,int64_t t,int64_t time32){
     rot_sample sample={};
-    sample.matrix=rot_at(angular,t);
+    sample.matrix=rot_at(angular,time32);
     const sat_vec3_t rel=plus(start,scaled(delta,t));
     const sat_vec3_t local_world=rot_apply(sample.matrix,rel,true);
     for(int i=0;i<3;++i){
@@ -544,12 +546,14 @@ void rot_geometry(const sat_obb3_t& b,const rot_sample& sample,
 }
 }
 
-sat_result_t sat_obb3_sphere_cast_rotating(const sat_obb3_t* b,
+sat_result_t sat_obb3_sphere_cast_rotating_interval(const sat_obb3_t* b,
     const sat_sphere_t* s,const sat_vec3_t* end,const sat_vec3_t* angular,
-    uint8_t max_samples,sat_obb3_rot_sphere_hit_t* out,uint8_t* found){
+    sat_fx16_t start_time,sat_fx16_t duration,uint8_t max_samples,
+    sat_obb3_rot_sphere_hit_t* out,uint8_t* found){
     if(!b||!s||!end||!angular||!out||!found||!valid(*b)||
        !bounded(s->center,center_limit)||!bounded(*end,center_limit)||
        s->radius<=0||s->radius>extent_limit||!bounded(*angular,one/2)||
+       start_time<0||duration<=0||int64_t(start_time)+duration>one||
        !max_samples||max_samples>SAT_OBB3_ROT_CAST_MAX_SAMPLES)return SAT_ERR_INVALID_ARG;
     sat_obb3_rot_sphere_hit_t result={};
     if(!length2(*angular)){
@@ -569,17 +573,18 @@ sat_result_t sat_obb3_sphere_cast_rotating(const sat_obb3_t* b,
     const sat_vec3_t delta=difference(finish,start);
     const int64_t start_len=ceil_length(start),end_len=ceil_length(finish);
     const int64_t far=start_len>end_len?start_len:end_len;
-    const int64_t spin=ceil_length(*angular);
+    const int64_t spin=(ceil_length(*angular)*duration+one-1)/one;
     const int64_t linear=ceil_length(delta);
     const int64_t speed=(65*(linear+(spin*far+one-1)/one)+63)/64;
     const int64_t radius=s->radius;
     const uint64_t radius_sq=uint64_t(radius*radius);
     int64_t t=0;
     while(result.samples<max_samples){
-        const rot_sample sample=rot_eval(*b,start,delta,*angular,t);
+        const rot_sample sample=rot_eval(*b,start,delta,*angular,t,
+            int64_t(start_time)*one+int64_t(duration)*t);
         ++result.samples;
         const int64_t distance=int64_t(isqrt(sample.sq));
-        // At t=0 the query is identical to the existing discrete predicate.
+        // At absolute t=0 this matches the existing discrete predicate.
         const bool overlap=sample.sq<=radius_sq;
         if(distance<=radius+rot_distance_error){
             result.hit.t=sat_fx16_t(t);
@@ -605,4 +610,38 @@ sat_result_t sat_obb3_sphere_cast_rotating(const sat_obb3_t* b,
         t+=step;
     }
     return SAT_ERR_CAPACITY; // unreachable: every exhausted budget returns above
+}
+
+
+
+sat_result_t sat_obb3_sphere_cast_rotating(const sat_obb3_t* b,
+    const sat_sphere_t* s,const sat_vec3_t* end,const sat_vec3_t* angular,
+    uint8_t max_samples,sat_obb3_rot_sphere_hit_t* out,uint8_t* found){
+    return sat_obb3_sphere_cast_rotating_interval(b,s,end,angular,0,SAT_FX16_ONE,
+        max_samples,out,found);
+}
+
+sat_result_t sat_obb3_sphere_rotating_sample(const sat_obb3_t* b,
+    const sat_sphere_t* s,const sat_vec3_t* angular,sat_fx16_t time,
+    sat_obb3_rot_sphere_sample_t* out){
+    if(!b||!s||!angular||!out||!valid(*b)||
+       !bounded(s->center,center_limit)||s->radius<=0||s->radius>extent_limit||
+       !bounded(*angular,one/2)||time<0||time>one)return SAT_ERR_INVALID_ARG;
+    const sat_vec3_t zero={};
+    const rot_sample sample=rot_eval(*b,difference(s->center,b->center),zero,
+        *angular,0,int64_t(time)*one);
+    sat_obb3_sphere_hit_t geometry={};
+    rot_geometry(*b,sample,geometry);
+    int64_t gap=int64_t(isqrt(sample.sq))-s->radius;
+    if(!sample.sq){
+        // Center in box: nearest face clearance is part of penetration.
+        int64_t nearest=sample.a[0].half-abs64(sample.a[0].start);
+        for(int i=1;i<3;++i){
+            const int64_t d=sample.a[i].half-abs64(sample.a[i].start);
+            if(d<nearest)nearest=d;
+        }
+        gap-=nearest;
+    }
+    *out={geometry.point,geometry.normal,sat_fx16_t(gap)};
+    return SAT_OK;
 }
