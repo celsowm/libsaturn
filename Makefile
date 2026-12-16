@@ -774,6 +774,7 @@ HOST_TEST_EXTRA_test_math3d_logic := src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_orbit_camera3d := src/graphics/3d/camera/orbit.cpp src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_follow_camera3d := src/graphics/3d/camera/follow.cpp
 HOST_TEST_EXTRA_test_transform3d := src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp
+HOST_TEST_EXTRA_test_obb3 := src/physics/3d/obb.cpp
 HOST_TEST_EXTRA_test_physics3_transform := src/physics/3d/transform.cpp src/physics/3d/world.cpp src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp src/physics/3d/collision.cpp src/physics/3d/sweep.cpp src/physics/3d/sweep_full.cpp
 HOST_TEST_EXTRA_test_scene_transform3d := src/graphics/3d/scene/transform.cpp src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_render3d_logic := src/core/math3d/api.cpp

@@ -83,6 +83,7 @@
 #include "saturn/physics.h"
 #include "saturn/physics3_world.h"
 #include "saturn/collide3d.h"
+#include "saturn/obb3.h"
 #include "saturn/spatial3.h"
 #include "saturn/vdp1.h"
 #include "saturn/vdp1_color_calc.h"

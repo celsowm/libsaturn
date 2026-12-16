@@ -1,0 +1,51 @@
+#ifndef SATURN_OBB3_H
+#define SATURN_OBB3_H
+#include "saturn/collide3d.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Right-handed orthonormal local X/Y/Z axes in world coordinates, Q16.16.
+ * Supported envelope: abs(center components) <= 1024, 0 < half extents <=
+ * 128. Axes must be unit and mutually perpendicular within 1/512 in
+ * squared length/dot product, and right-handed. No allocation or globals. */
+typedef struct sat_obb3 {
+    sat_vec3_t center;
+    sat_vec3_t half;
+    sat_vec3_t axis[3];
+} sat_obb3_t;
+
+/* Normal points from first shape toward second. Depth >= 0, touching counts.
+ * Box/box feature: 0..2 A face axes, 3..5 B face axes, 6..14 A_i x B_j
+ * in row-major order. Sphere feature: 0..5 local signed faces (-,+),
+ * 6 exterior closest point (may be a face/edge/corner).
+ * This is a separating-axis result, NOT a contact manifold. */
+typedef struct sat_obb3_contact {
+    sat_vec3_t normal;
+    sat_fx16_t depth;
+    uint8_t feature;
+} sat_obb3_contact_t;
+
+/* Read translation and basis columns from a rigid row-major affine matrix.
+ * Rejects scale, shear and reflections. On failure output is unchanged. */
+sat_result_t sat_obb3_from_matrix(const sat_mat4_t* matrix,
+    const sat_vec3_t* half, sat_obb3_t* out);
+
+/* On SAT_OK, *found is 0 or 1. Output contact (and optional box point)
+ * is unchanged on a miss. Invalid inputs leave all outputs unchanged.
+ * Sphere radius must be in (0,128], center within the same envelope.
+ * Box point is a point on the box surface, including for interior spheres. */
+sat_result_t sat_obb3_sphere_contact(const sat_obb3_t* box,
+    const sat_sphere_t* sphere, sat_obb3_contact_t* out,
+    sat_vec3_t* optional_box_point, uint8_t* found);
+
+/* 15-axis SAT, normalized axes for comparable depth. Cross axes shorter
+ * than 1/1024 are skipped. Fixed-point rounding and this near-parallel
+ * threshold can affect grazing contacts; not an exact geometric predicate.
+ * Ties prefer the first axis. Coincident centers use axis sign as authored. */
+sat_result_t sat_obb3_contact(const sat_obb3_t* a, const sat_obb3_t* b,
+    sat_obb3_contact_t* out, uint8_t* found);
+#ifdef __cplusplus
+}
+#endif
+#endif
