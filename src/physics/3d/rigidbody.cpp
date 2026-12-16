@@ -1,4 +1,4 @@
-#include "saturn/rigidbody3.h"
+#include "saturn/contact3.h"
 #include <stdint.h>
 
 namespace {
@@ -156,4 +156,138 @@ sat_result_t sat_rigidbody3_step(sat_rigidbody3_t* b,const sat_vec3_t* dv) {
     if(sat_rigidbody3_normalize_quat(&next,&n.orientation)!=SAT_OK)
         return SAT_ERR_CAPACITY;
     *b=n;return SAT_OK;
+}
+
+
+namespace {
+bool dot_checked(const sat_vec3_t& a,const sat_vec3_t& b,sat_fx16_t& out) {
+    // Each term is divided before addition: even full int32 inputs fit.
+    return put(int64_t(a.x)*b.x/one+int64_t(a.y)*b.y/one+
+        int64_t(a.z)*b.z/one,out);
+}
+uint64_t vector_norm2(const sat_vec3_t& v) {
+    return uint64_t(int64_t(v.x)*v.x)+uint64_t(int64_t(v.y)*v.y)+
+        uint64_t(int64_t(v.z)*v.z);
+}
+bool normalize_vector(const sat_vec3_t& v,sat_vec3_t& out) {
+    uint64_t n=vector_norm2(v);
+    if(!n)return false;
+    int64_t x=v.x,y=v.y,z=v.z;
+    while(n<uint64_t(one*one/4)){x*=2;y*=2;z*=2;n*=4;}
+    const int64_t d=int64_t(isqrt(n));
+    return put(x*one/d,out.x)&&put(y*one/d,out.y)&&put(z*one/d,out.z);
+}
+bool contact_normal(const sat_vec3_t& v,sat_vec3_t& out) {
+    if(!bounded(v.x,one+one/512)||!bounded(v.y,one+one/512)||
+       !bounded(v.z,one+one/512))return false;
+    const uint64_t n=vector_norm2(v);
+    return n>=uint64_t(one*one-one*one/512)&&
+        n<=uint64_t(one*one+one*one/512)&&normalize_vector(v,out);
+}
+bool ratio(sat_fx16_t a,sat_fx16_t b,sat_fx16_t& out) {
+    return b>0&&put(int64_t(a)*one/b,out);
+}
+bool inv_inertia_world(const sat_rigidbody3_t& b,const sat_vec3_t& j,
+    sat_vec3_t& out) {
+    sat_mat4_t m;rotation(b.orientation,m);
+    sat_vec3_t local,scaled;
+    return transform(m,j,true,local)&&mul(local.x,b.inverse_inertia.x,scaled.x)&&
+        mul(local.y,b.inverse_inertia.y,scaled.y)&&mul(local.z,b.inverse_inertia.z,scaled.z)&&
+        transform(m,scaled,false,out);
+}
+bool relative_velocity(const sat_rigidbody3_t& a,const sat_rigidbody3_t& b,
+    const sat_vec3_t& ra,const sat_vec3_t& rb,sat_vec3_t& out) {
+    sat_vec3_t wa,wb,va,vb;
+    return cross(a.angular_velocity,ra,wa)&&cross(b.angular_velocity,rb,wb)&&
+        vadd(a.velocity,wa,va)&&vadd(b.velocity,wb,vb)&&vsub(vb,va,out);
+}
+bool angular_mass(const sat_rigidbody3_t& b,const sat_vec3_t& r,
+    const sat_vec3_t& axis,sat_fx16_t& out) {
+    sat_vec3_t k,ik;
+    if(!cross(r,axis,k)||!inv_inertia_world(b,k,ik)||!dot_checked(k,ik,out))
+        return false;
+    // A tiny negative value can arise from fixed-point roundoff.
+    if(out < -8)return false;
+    if(out<0)out=0;
+    return true;
+}
+bool effective_mass(const sat_rigidbody3_t& a,const sat_rigidbody3_t& b,
+    const sat_vec3_t& ra,const sat_vec3_t& rb,const sat_vec3_t& axis,
+    sat_fx16_t& out) {
+    sat_fx16_t ka,kb;
+    return angular_mass(a,ra,axis,ka)&&angular_mass(b,rb,axis,kb)&&
+        put(int64_t(a.inverse_mass)+b.inverse_mass+ka+kb,out);
+}
+bool impulse_pair(sat_rigidbody3_t& a,sat_rigidbody3_t& b,
+    const sat_vec3_t& axis,sat_fx16_t magnitude,const sat_vec3_t& point) {
+    sat_vec3_t j,opposite;
+    const sat_vec3_t zero={};
+    return scale(axis,magnitude,j)&&vsub(zero,j,opposite)&&
+        sat_rigidbody3_apply_impulse(&a,&opposite,&point)==SAT_OK&&
+        sat_rigidbody3_apply_impulse(&b,&j,&point)==SAT_OK;
+}
+bool fraction(sat_fx16_t v){return v>=0&&v<=one;}
+}
+
+sat_result_t sat_contact3_solve(sat_rigidbody3_t* a,sat_rigidbody3_t* b,
+    const sat_contact3_constraint_t* c,sat_contact3_result_t* out) {
+    sat_vec3_t n;
+    if(!a||!b||a==b||!c||!valid(*a)||!valid(*b)||
+       !angular_range(a->angular_velocity)||!angular_range(b->angular_velocity)||
+       !contact_normal(c->normal,n)||c->depth<0||c->bounce_threshold<0||
+       c->penetration_slop<0||!fraction(c->restitution)||!fraction(c->friction)||
+       !fraction(c->correction_fraction))return SAT_ERR_INVALID_ARG;
+    sat_rigidbody3_t na=*a,nb=*b;
+    sat_contact3_result_t result={};
+    sat_vec3_t ra,rb,rv;
+    sat_fx16_t vn;
+    if(!vsub(c->point,na.position,ra)||!vsub(c->point,nb.position,rb)||
+       !relative_velocity(na,nb,ra,rb,rv)||!dot_checked(rv,n,vn))
+        return SAT_ERR_CAPACITY;
+    if(vn<0) {
+        sat_fx16_t denom;
+        if(!effective_mass(na,nb,ra,rb,n,denom))return SAT_ERR_CAPACITY;
+        if(denom>0){
+            const sat_fx16_t e=int64_t(vn)<-int64_t(c->bounce_threshold)?c->restitution:0;
+            sat_fx16_t j;
+            if(!put((-int64_t(vn))*(one+e)/denom,j)||
+               !impulse_pair(na,nb,n,j,c->point))return SAT_ERR_CAPACITY;
+            result.normal_impulse=j;
+            if(j>0&&c->friction>0){
+                // Recompute slip after the normal impulse, including rotation.
+                sat_vec3_t normal_v,slip,t;
+                if(!relative_velocity(na,nb,ra,rb,rv)||!dot_checked(rv,n,vn)||
+                   !scale(n,vn,normal_v)||!vsub(rv,normal_v,slip))
+                    return SAT_ERR_CAPACITY;
+                if(vector_norm2(slip)>16 && normalize_vector(slip,t)){
+                    sat_fx16_t vt,kt,max_j;
+                    if(!dot_checked(rv,t,vt)||!effective_mass(na,nb,ra,rb,t,kt)||
+                       !mul(c->friction,j,max_j))return SAT_ERR_CAPACITY;
+                    if(vt>0&&kt>0&&max_j>0){
+                        // Clamp before narrowing, since unconstrained jt may overflow.
+                        const int64_t requested=int64_t(vt)*one/kt;
+                        const sat_fx16_t jt=requested>max_j?max_j:sat_fx16_t(requested);
+                        if(!impulse_pair(na,nb,t,-jt,c->point))return SAT_ERR_CAPACITY;
+                        result.friction_impulse=jt;
+                    }
+                }
+            }
+        }
+    }
+    if(c->depth>c->penetration_slop&&c->correction_fraction>0){
+        sat_fx16_t total;
+        if(!add(na.inverse_mass,nb.inverse_mass,total))return SAT_ERR_CAPACITY;
+        if(total>0){
+            sat_fx16_t depth,weight,da,db;
+            sat_vec3_t shift_a,shift_b;
+            if(!mul(c->depth-c->penetration_slop,c->correction_fraction,depth)||
+               !ratio(na.inverse_mass,total,weight)||!mul(depth,weight,da)||
+               !sub(depth,da,db)||!scale(n,da,shift_a)||!scale(n,db,shift_b)||
+               !vsub(na.position,shift_a,na.position)||
+               !vadd(nb.position,shift_b,nb.position))return SAT_ERR_CAPACITY;
+            result.corrected_depth=depth;
+        }
+    }
+    *a=na;*b=nb;if(out)*out=result;
+    return SAT_OK;
 }
