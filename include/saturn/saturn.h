@@ -86,6 +86,7 @@
 #include "saturn/contact3.h"
 #include "saturn/collide3d.h"
 #include "saturn/obb3.h"
+#include "saturn/sphere3_ccd.h"
 #include "saturn/spatial3.h"
 #include "saturn/vdp1.h"
 #include "saturn/vdp1_color_calc.h"
