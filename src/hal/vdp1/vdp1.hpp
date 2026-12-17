@@ -185,6 +185,8 @@ sat_result_t upload_texture_lut4(
  * when it is idle or nothing was submitted yet. Call before rewriting VRAM
  * that list may read: the command table (submit() does) or a texture. */
 bool wait_draw_end();
+/* Dynamic residency requires plot-on-request and a 16-bit framebuffer. */
+bool texture_cache_mode_supported();
 /* How often wait_draw_end found drawing in progress, and gave up. */
 uint32_t draw_waits();
 uint32_t draw_timeouts();

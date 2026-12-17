@@ -59,6 +59,8 @@ set(LIBSATURN_GRAPHICS_SOURCES
     src/graphics/2d/textures/api.cpp
     src/graphics/2d/textures/runtime.cpp
     src/graphics/2d/textures/texture_memory.cpp
+    src/graphics/2d/textures/cache.cpp
+    src/graphics/2d/textures/logical_cache.cpp
     src/graphics/3d/animation/api.cpp
     src/graphics/3d/animation/character.cpp
     src/graphics/3d/animation/character_asset.cpp

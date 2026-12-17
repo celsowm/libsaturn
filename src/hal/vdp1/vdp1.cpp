@@ -1320,6 +1320,10 @@ bool acquire_interlace_bank() {
 
 }  // namespace
 
+bool texture_cache_mode_supported() {
+    return g_on_submit && !g_double_interlace && !framebuffer_8bpp();
+}
+
 bool wait_draw_end() {
     if (!g_list_submitted) return true;
     return wait_until([] { return list_ended(); }, 2u);
