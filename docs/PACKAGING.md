@@ -152,7 +152,7 @@ Consumer `conanfile.txt`:
 
 ```ini
 [requires]
-libsaturn/0.1.0
+libsaturn/0.2.0
 
 [generators]
 CMakeDeps
@@ -181,7 +181,7 @@ Recipe options: `libsaturn/*:profile_metrics=True`,
 ```sh
 conan create . --profile:host=saturn-sh2eb --profile:build=default   # runs test_package
 conan remote add <name> <url>
-conan upload "libsaturn/0.1.0" -r <name>
+conan upload "libsaturn/0.2.0" -r <name>
 ```
 
 `test_package/` builds `tests/package_consumer` through Conan and runs the same

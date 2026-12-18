@@ -166,7 +166,7 @@ LibSaturn is designed to be **linked as an installed SDK**, not copied into ever
 cmake_minimum_required(VERSION 3.24)
 project(my_saturn_game LANGUAGES C)
 
-find_package(LibSaturn 0.1 CONFIG REQUIRED)
+find_package(LibSaturn 0.2 CONFIG REQUIRED)
 
 add_executable(my_saturn_game src/main.c)
 target_link_libraries(my_saturn_game PRIVATE LibSaturn::Saturn)
