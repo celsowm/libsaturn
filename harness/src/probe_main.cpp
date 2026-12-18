@@ -393,6 +393,7 @@ ymir::peripheral::Button buttons_at_frame(uint32_t frame) {
 
 struct Args {
     bool sh2_cache=false;
+    uint32_t layer_mask=0x3Fu; // --layers: bit 0 sprite (VDP1), 1 RBG0, 2 NBG0, 3 NBG1, 4 NBG2, 5 NBG3
     std::string debug_profile;
     uint32_t trace_from=0,trace_frames=std::numeric_limits<uint32_t>::max(),trace_capacity=65536;
     std::vector<uint32_t> snapshot_pcs;
@@ -572,7 +573,11 @@ bool parse_args(int argc, char** argv, Args* out) {
             }
             return argv[++i];
         };
-        if (arg == "--sh2-cache") {
+        if (arg == "--layers") {
+            const char* v=next("--layers");
+            if(!v)return false;
+            out->layer_mask=static_cast<uint32_t>(std::strtoul(v,nullptr,0));
+        } else if (arg == "--sh2-cache") {
             const char* v=next("--sh2-cache");
             if(!v || (std::string(v)!="on" && std::string(v)!="off")) {
                 std::fprintf(stderr,"invalid --sh2-cache: use on or off\n");return false;
@@ -1444,6 +1449,11 @@ int main(int argc, char** argv) {
         saturn->slaveSH2.UseTracer(&slave_instructions);
     }
     saturn->VDP.ResetWriteCounters();
+    if(args.layer_mask!=0x3Fu) {
+        static const ymir::vdp::Layer layers[6]={ymir::vdp::Layer::Sprite,ymir::vdp::Layer::RBG0,ymir::vdp::Layer::NBG0_RBG1,
+            ymir::vdp::Layer::NBG1_EXBG,ymir::vdp::Layer::NBG2,ymir::vdp::Layer::NBG3};
+        for(unsigned n=0;n<6u;++n)saturn->VDP.SetLayerEnabled(layers[n],(args.layer_mask>>n&1u)!=0);
+    }
     std::vector<ScspFrameSnapshot> scsp_trace;
     bool sampling_pc = false;
     bool measuring_program=false;
