@@ -66,7 +66,7 @@ LibSaturn is more than a set of register definitions. Its subsystems are designe
 Performance work needs numbers from the console, not only from an emulator:
 
 - [`saturn/timeline.h`](docs/FRAME_TIMELINE.md): when each stage of a frame ran on the Master, the Slave and the SCU DSP, on one time axis.
-- `saturn/pc_sample.h`: a statistical profiler that samples the interrupted program counter with a watchdog timer; `tools/pc_sample_report.py` maps the blocks back to functions through the link map.
+- `saturn/pc_sample.h`: a statistical profiler that samples the interrupted program counter with a watchdog timer; the blocks map back to functions through the link map ([guide](docs/PC_SAMPLE.md)).
 - `saturn/insnbench.h` and `saturn/membench.h`: instruction and memory costs on whichever CPU calls them.
 - The Ymir harness can trace a run, profile it by function (`--debug-profile`), watch writes to an address (`--watch-write`) and switch VDP layers off (`--layers`) for captures.
 
