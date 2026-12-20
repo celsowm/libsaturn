@@ -40,7 +40,8 @@ LibSaturn is more than a set of register definitions. Its subsystems are designe
 
 - **VDP1 2D:** textured sprites, scaling and distortion, polygons, polylines, lines, indexed textures, LUT4, palettes, Gouraud shading, color calculation, sprite atlases, and batched command submission.
 - **3D rendering:** fixed-point math, models, cameras, transforms, scene submission, materials, clipping, culling, lighting helpers, and global painter ordering for VDP1's no-Z-buffer architecture.
-- **Animation and characters:** skeletal clips, interpolation, crossfades, root motion, attachments, CPU skinning, character assets, and dual SH-2-assisted workloads.
+- **Animation and characters:** skeletal clips, interpolation, crossfades, root motion, attachments, CPU skinning, character assets, and dual SH-2-assisted workloads. `saturn/gte.h` gives bit-exact PlayStation GTE rotation products for PS1 ports.
+- **Water:** native VDP1 water planes, underwater geometry effects and water-volume physics, with prepared (baked) draws for large lakes. See the [rendering notes](docs/WATER_RENDERING.md) and [benchmarks](docs/WATER_BENCHMARKS.md).
 - **VDP2 composition:** normal scroll layers (NBG0–NBG3), rotation backgrounds (RBG0/RBG1), VRAM cycle-aware configuration, windows, mosaic, line scrolling, per-line effects, color calculation, priority, and sprite-shadow facilities.
 - **Saturn-specific environments:** rotation-ground helpers, panoramic backgrounds, TATE-oriented rendering, and experimental/targeted voxel-terrain examples.
 
@@ -55,9 +56,19 @@ LibSaturn is more than a set of register definitions. Its subsystems are designe
 
 - **SCSP audio:** PCM voices, seamless PCM8/PCM16 streaming, IMA ADPCM and CRI ADX music decoding, a caller-backed unified music API (`saturn/music.h`), and DSP echo/reverb.
 - **68000 sound driver:** a resident program for scheduled, timestamped SCSP register writes, independent of the SH-2 game loop's frame length.
-- **Disc and file access:** CD Block, ISO9660/CDFS, logical file APIs, cooperative prefetch, and a bounded disc scheduler coordinating data and music streams.
+- **Disc and file access:** CD Block, ISO9660/CDFS, logical file APIs, cooperative prefetch, a bounded disc scheduler coordinating data and music streams, program chaining with `saturn/exec.h`, and segmented loading bars.
+- **Movies:** `sat_movie_play` decodes video on the SH-2s with stereo sound and no MPEG card (`saturn/movie.h`; `tools/satmovie.py` packs the files).
 - **Save and expansion:** internal Backup RAM via Boot ROM services, save inspection and verification, and 1 MiB / 4 MiB RAM-cartridge support.
 - **Parallelism and coprocessors:** low-level Master/Slave SH-2 APIs, a bounded task executor with explicit cache/ownership rules, SCU DMA, and SCU DSP access and transform support.
+
+### Measuring on the machine
+
+Performance work needs numbers from the console, not only from an emulator:
+
+- [`saturn/timeline.h`](docs/FRAME_TIMELINE.md): when each stage of a frame ran on the Master, the Slave and the SCU DSP, on one time axis.
+- `saturn/pc_sample.h`: a statistical profiler that samples the interrupted program counter with a watchdog timer; `tools/pc_sample_report.py` maps the blocks back to functions through the link map.
+- `saturn/insnbench.h` and `saturn/membench.h`: instruction and memory costs on whichever CPU calls them.
+- The Ymir harness can trace a run, profile it by function (`--debug-profile`), watch writes to an address (`--watch-write`) and switch VDP layers off (`--layers`) for captures.
 
 ### Tools that belong in the workflow
 
@@ -166,7 +177,7 @@ LibSaturn is designed to be **linked as an installed SDK**, not copied into ever
 cmake_minimum_required(VERSION 3.24)
 project(my_saturn_game LANGUAGES C)
 
-find_package(LibSaturn 0.1 CONFIG REQUIRED)
+find_package(LibSaturn 0.2 CONFIG REQUIRED)
 
 add_executable(my_saturn_game src/main.c)
 target_link_libraries(my_saturn_game PRIVATE LibSaturn::Saturn)
@@ -195,6 +206,7 @@ cmake --build build --target my_saturn_game_disc
 
 ### Independent game projects
 
+- [tekken3-saturn](https://github.com/celsowm/tekken3-saturn) — a Tekken 3 port that uses the installed package for 3D rendering, skinned characters, both SH-2s, movies, CD streaming and the profiling tools, and that is measured on a physical console.
 - [ikemen-saturn](https://github.com/celsowm/ikemen-saturn) — an external consumer of the installed `LibSaturn::Saturn` package, with a disc build managed through CMake.
 - [high-speed-platformer-saturn](https://github.com/celsowm/high-speed-platformer-saturn) — an acceptance project for the reusable 2D runtime, including host-simulated gameplay through `LibSaturn::Sim2D`.
 
@@ -218,6 +230,8 @@ The repository includes focused hardware examples, system tests, and larger demo
 | [`parallel_runtime`](examples/parallel_runtime) | Master/Slave execution and bounded jobs |
 | [`cd_streaming_jukebox`](examples/cd_streaming_jukebox) | Audio streamed from disc |
 | [`movie_player`](examples/movie_player) | Plays the LibSaturn intro movie with `sat_movie_play`; shows the decode counters |
+| [`timeline_demo`](examples/timeline_demo) | Frame timeline of the Master, the Slave and the SCU DSP |
+| [`water_lake`](examples/water_lake) | Naive against prepared draw of a large lake, with a bridge and an underwater view |
 | [`scsp_dsp_demo`](examples/scsp_dsp_demo) | SCSP DSP effects |
 | [`scu_dsp_demo`](examples/scu_dsp_demo) | SCU DSP operation |
 
@@ -249,7 +263,7 @@ Several complex 3D workloads have measured performance limits; emulator submissi
 - [Parallel runtime benchmarks](docs/PARALLEL_RUNTIME_BENCHMARKS.md)
 - [Shmup/bullet-hell performance and limitations](docs/SHMUP_BULLET_HELL_SUPPORT.md)
 
-**Current version:** `0.1.0`. The SDK is under active development; public interfaces can evolve before a stable 1.0 release. Incomplete areas include selected advanced VDP2 modes, broader peripherals/expansion support, additional SCU/SCSP DSP programs, and unverified real-hardware behaviors. Refer to the coverage audit for the specific status of each feature.
+**Current version:** `0.2.0` (see the [changelog](CHANGELOG.md)). The SDK is under active development; public interfaces can evolve before a stable 1.0 release. Incomplete areas include selected advanced VDP2 modes, broader peripherals/expansion support, additional SCU/SCSP DSP programs, and unverified real-hardware behaviors. Refer to the coverage audit for the specific status of each feature.
 
 ## Project layout
 
