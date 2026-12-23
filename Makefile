@@ -808,6 +808,7 @@ HOST_TEST_EXTRA_test_music_disc := src/audio/music/player.cpp src/audio/music/op
 HOST_TEST_EXTRA_test_music_lean := src/audio/music/player.cpp src/audio/music/open.cpp src/audio/music/decoder.cpp src/audio/music/disc_feed.cpp src/audio/streaming/api.cpp src/audio/streaming/runtime.cpp src/storage/cd/disc_stream.cpp
 HOST_TEST_EXTRA_test_bh_sim := examples/bullet_hell_stress/bh_sim.c src/physics/2d/collision.cpp src/physics/spatial/2d.cpp src/graphics/2d/tate.cpp
 HOST_TEST_EXTRA_test_vdp1_checkpoint := src/hal/vdp1/vdp1.cpp tests/host_stubs/stub_scu_dma.cpp tests/host_stubs/stub_vdp1_clock.cpp
+HOST_TEST_EXTRA_test_vdp2_scroll_defer := src/hal/vdp2/vdp2.cpp src/hal/vdp2/color_calc.cpp tests/host_stubs/stub_scu_dma.cpp
 HOST_TEST_EXTRA_test_vdp1_banks := src/hal/vdp1/vdp1.cpp tests/host_stubs/stub_scu_dma.cpp
 build/tests/test_vdp1_banks: HOST_CXXFLAGS += -DSAT_NATIVE_SCENE_COMMANDS=1
 build/tests/test_vdp1_checkpoint: HOST_CXXFLAGS += -DSAT_NATIVE_SCENE_COMMANDS=1

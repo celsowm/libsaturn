@@ -136,6 +136,11 @@ uint16_t last_rbg0_bmpnb_written();
 uint16_t last_rbg0_plsz_written();
 void commit_rbg0_config();
 void commit_layers();
+/* While on, the setters leave NBG scroll and zoom, SCRCTL and the line-scroll,
+ * vertical-cell-scroll and live RBG0 table addresses to commit_layers(), even
+ * inside a VBlank. Turning it off writes nothing: what is pending still waits
+ * for the next commit_layers(). */
+void defer_nbg_scroll(bool enable);
 void set_rbg0_param_mode(RBG0ParamMode mode);
 void set_rbg0_screen_over(uint8_t mode);
 void set_rbg0_rotation_read_control(uint16_t rprctl);

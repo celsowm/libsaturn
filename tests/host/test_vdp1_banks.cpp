@@ -337,9 +337,11 @@ void compositor_tests() {
 namespace {
 int g_layer_commits = 0;
 int g_layer_commits_outside_vblank = 0;
+bool g_nbg_scroll_deferred = false;
 }
 
 namespace saturn::hal::vdp2 {
+void defer_nbg_scroll(bool enable) { g_nbg_scroll_deferred = enable; }
 /* commit_layers() as the swap request reaches it: counted, and it must run in
  * the VBlank whose end shows the new picture. */
 void commit_layers() {
@@ -615,6 +617,7 @@ void pacing_tests() {
             vd::set_min_swap_fields(2u);
             vd::set_swap_commits_vdp2(true);
         }
+        assert(g_nbg_scroll_deferred == (paced != 0));
         assert(vd::min_swap_fields() == (paced ? 2u : 1u));
         const uint32_t late = vd::late_swaps();
         g_layer_commits = g_layer_commits_outside_vblank = 0;
@@ -640,7 +643,7 @@ void pacing_tests() {
         }
     }
     begin_scenario(2, 20);    /* init() resets the pacing */
-    assert(vd::min_swap_fields() == 1u);
+    assert(vd::min_swap_fields() == 1u && !g_nbg_scroll_deferred);
     vd::set_register_window(nullptr, nullptr);
 }
 

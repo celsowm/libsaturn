@@ -1186,6 +1186,7 @@ bool g_nbg_used[nbg::kLayerCount];
 NbgScroll g_nbg_scroll[nbg::kLayerCount];
 nbg::Plan g_nbg_plan;
 bool g_nbg_active = false;
+bool g_defer_nbg_scroll = false;
 /* RBG0 in cell format: once used, the manager owns its registers (a released
  * layer writes zeros into them once). g_rot_table_live: RPTA already points at
  * the table, so later table switches wait for the VBlank. */
@@ -1272,9 +1273,12 @@ void rot_write_all(bool may_write_table) {
  * the replay, or by a setter that happens to run in VBlank): a write during the picture applies
  * from the current scanline, so the layer was drawn torn, its lower part already at the next
  * frame's position (and a write to SCYN2/SCYN3 even restarts that layer's vertical line counter
- * there, which Ymir models). */
+ * there, which Ymir models). With g_defer_nbg_scroll only the replay writes them, and the scroll
+ * table addresses too, so they change with the VDP1 picture. */
 void nbg_write_all(bool vblank_replay = false) {
-    const bool may_write_scroll = vblank_replay || (static_cast<uint16_t>(TVSTAT) & kTvstatVblank) != 0u;
+    const bool may_write_scroll = vblank_replay ||
+        (!g_defer_nbg_scroll && (static_cast<uint16_t>(TVSTAT) & kTvstatVblank) != 0u);
+    const bool may_write_tables = vblank_replay || !g_defer_nbg_scroll;
     nbg::Layer live[nbg::kLayerCount];
     for (uint8_t i = 0u; i < nbg::kLayerCount; ++i) {
         live[i] = g_nbg_layer[i];
@@ -1312,7 +1316,7 @@ void nbg_write_all(bool vblank_replay = false) {
     merge_reg(kOffPrinb, owned_prinb, r.prinb);
     merge_reg(0x0F8u, owned_prina, r.prina);
     merge_reg(kOffZmctl, owned_zmctl, r.zmctl);
-    merge_reg(kOffScrctl, owned_scrctl, r.scrctl);
+    if (may_write_tables) merge_reg(kOffScrctl, owned_scrctl, r.scrctl);
     for (uint8_t i = 0u; i < nbg::kLayerCount; ++i) {
         if (!g_nbg_used[i]) continue;
         set_reg(static_cast<uint32_t>(kOffPncn + 2u * i), r.pncn[i]);
@@ -1337,15 +1341,17 @@ void nbg_write_all(bool vblank_replay = false) {
         }
     }
     /* Vertical cell scroll table (shared) and each layer's line scroll table. */
-    if (r.vcsta_u != 0u || r.vcsta_l != 0u) {
-        set_reg(0x09Cu, r.vcsta_u);
-        set_reg(0x09Eu, r.vcsta_l);
-    }
-    for (uint8_t i = 0u; i < 2u; ++i) {
-        if (!g_nbg_used[i]) continue;
-        if (r.lsta_u[i] == 0u && r.lsta_l[i] == 0u) continue;
-        set_reg(static_cast<uint32_t>(0x0A0u + 4u * i), r.lsta_u[i]);
-        set_reg(static_cast<uint32_t>(0x0A2u + 4u * i), r.lsta_l[i]);
+    if (may_write_tables) {
+        if (r.vcsta_u != 0u || r.vcsta_l != 0u) {
+            set_reg(0x09Cu, r.vcsta_u);
+            set_reg(0x09Eu, r.vcsta_l);
+        }
+        for (uint8_t i = 0u; i < 2u; ++i) {
+            if (!g_nbg_used[i]) continue;
+            if (r.lsta_u[i] == 0u && r.lsta_l[i] == 0u) continue;
+            set_reg(static_cast<uint32_t>(0x0A0u + 4u * i), r.lsta_u[i]);
+            set_reg(static_cast<uint32_t>(0x0A2u + 4u * i), r.lsta_l[i]);
+        }
     }
     uint16_t bgon = static_cast<uint16_t>(r.bgon_on | r.bgon_opaque_zero);
     if (g_rot_used) {
@@ -1773,7 +1779,7 @@ void nbg_set_scroll(uint8_t index, uint16_t x_int, uint16_t x_frac, uint16_t y_i
     s.x_frac = static_cast<uint16_t>(x_frac & 0xFF00u);
     s.y_int = y_int;
     s.y_frac = static_cast<uint16_t>(y_frac & 0xFF00u);
-    nbg_write_all();
+    if (!g_defer_nbg_scroll) nbg_write_all();
 }
 
 void nbg_set_zoom_increment(uint8_t index, uint16_t x_int, uint16_t x_frac, uint16_t y_int,
@@ -1790,6 +1796,8 @@ void nbg_set_zoom_increment(uint8_t index, uint16_t x_int, uint16_t x_frac, uint
 uint16_t nbg_cycle_word(uint8_t i) {
     return i < 8u ? g_nbg_plan.cyc[i] : 0u;
 }
+
+void defer_nbg_scroll(bool enable) { g_defer_nbg_scroll = enable; }
 
 void commit_nbg_layers() {
     if (g_nbg_active) nbg_write_all(true);

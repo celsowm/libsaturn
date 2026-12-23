@@ -288,7 +288,12 @@ uint8_t sat_vdp1_min_swap_fields(void);
  * list's swap has been asked for: build the commands, call
  * sat_vdp1_wait_swap_requested(), set the VDP2 layer state, then
  * sat_end_frame (which would wait for that swap anyway, so this costs
- * nothing extra). Off by default and after sat_init; 0 or 1, else
+ * nothing extra). While it is on, layer scroll, zoom and line-scroll or
+ * cell-scroll table changes reach the registers only at that replay or at an
+ * explicit sat_vdp2_layers_commit(), even when set inside a VBlank: a program
+ * that stops submitting lists must commit them itself, and so must one that
+ * turns this off with changes pending. Layer priority and enable are still
+ * written at once as well. Off by default and after sat_init; 0 or 1, else
  * SAT_ERR_INVALID_ARG. */
 sat_result_t sat_vdp1_set_swap_commits_vdp2(uint8_t enable);
 

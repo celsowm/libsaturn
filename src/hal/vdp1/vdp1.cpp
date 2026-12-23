@@ -283,7 +283,7 @@ void init(uint16_t width, uint16_t height, uint16_t /* clear_color */) {
     g_manual_mode = false;
     g_min_swap_fields = 1u;
     g_have_last_request = false;
-    g_swap_commits_vdp2 = false;
+    set_swap_commits_vdp2(false);
     g_erase_on = true;
     g_erase_word = 0x0000u;
     // Transparent erase. In the 16bpp framebuffer bit15 = 1 is the RGB code,
@@ -1364,7 +1364,10 @@ uint32_t list_serial() { return g_list_serial; }
 
 void set_min_swap_fields(uint8_t fields) { g_min_swap_fields = fields; }
 uint8_t min_swap_fields() { return g_min_swap_fields; }
-void set_swap_commits_vdp2(bool enable) { g_swap_commits_vdp2 = enable; }
+void set_swap_commits_vdp2(bool enable) {
+    vdp2::defer_nbg_scroll(enable);
+    g_swap_commits_vdp2 = enable;
+}
 
 /* ON_SUBMIT, right after the VBlank-IN wait: returns in the VBlank whose end
  * shows the last list, so VDP2 state written next appears with it. A list
