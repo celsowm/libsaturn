@@ -254,6 +254,7 @@ bool set_window(uint8_t index, const compose::Window& window);
 void clear_window(uint8_t index);
 bool window_in_use(uint8_t index);
 bool set_screen_window(uint8_t screen, const compose::ScreenWindow& config);
+bool set_rotation_window(const compose::ScreenWindow& config);
 bool set_mosaic(uint8_t width, uint8_t height, uint8_t screen_mask);
 bool mosaic_blocks_vcs(uint8_t layer);
 /* Screen 0-3 NBG0-NBG3, 4 RBG0, 5 line colour screen, 6 back screen (ratio only). */

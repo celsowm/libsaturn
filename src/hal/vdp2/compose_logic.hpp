@@ -113,8 +113,22 @@ inline uint16_t screen_byte(const ScreenWindow& s) {
  * window are not shown themselves (a GBA OBJ window sprite is never drawn). */
 constexpr uint16_t kWctlcSpriteHidesWindow = 0x2000u;
 
+/* WCTLD's low byte, the rotation parameter window (manual 8.2): RBG0 shows
+ * image B inside the effective area and A outside. Unlike a transparency
+ * window nothing is inverted: `Area` says where B is drawn, and logic_and is
+ * the register's own logic bit. There is no sprite window here, and with
+ * both windows off the logic bit stays 0 (AND would make the whole screen
+ * the effective area). */
+inline uint16_t rotation_window_byte(const ScreenWindow& s) {
+    uint16_t v = 0u;
+    if (s.w0 != kAreaOff) v = static_cast<uint16_t>(v | 0x02u | (s.w0 == kAreaOutside ? 0x01u : 0u));
+    if (s.w1 != kAreaOff) v = static_cast<uint16_t>(v | 0x08u | (s.w1 == kAreaOutside ? 0x04u : 0u));
+    if (v != 0u && s.logic_and) v = static_cast<uint16_t>(v | 0x80u);
+    return v;
+}
+
 /* WCTLA..WCTLD. The rotation parameter window (low byte of WCTLD) is left
- * to the rotation code. */
+ * clear here; the caller ORs rotation_window_byte() into out[3]. */
 inline void compose_wctl(const ScreenWindow screens[kScreenCount], uint16_t out[4]) {
     static const uint8_t reg[kScreenCount] = {0u, 0u, 1u, 1u, 2u, 2u, 3u};
     static const uint8_t shift[kScreenCount] = {0u, 8u, 0u, 8u, 0u, 8u, 8u};

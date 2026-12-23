@@ -143,9 +143,9 @@ sat_result_t sat_vdp2_layer_set_zoom(sat_vdp2_layer_t layer, uint32_t zoom_x, ui
  * One address register (RPTA) covers the region; its bit 6 is ignored and
  * fixed to 0 for A and 1 for B, so the region's byte address must have
  * bit 7 clear. `parameter_mode` (RPMD) decides which set draws the screen:
- * A only, B only, or per-line A/B by the coefficient flag bit; window
- * switching (mode 3) needs the rotation window control register, which
- * this manager does not model, and is refused with SAT_ERR_INVALID_ARG.
+ * A only, B only, per-line A/B by the coefficient flag bit, or per-dot A/B
+ * by the rotation parameter window (sat_vdp2_rotation_window_set in
+ * saturn/vdp2_compose.h).
  * While RBG0 is shown the CPU should write its banks only in blanking.
  *
  * Each set has its own coefficient table contract (KTCTL bits 4-0 for A,
@@ -169,6 +169,8 @@ sat_result_t sat_vdp2_layer_set_zoom(sat_vdp2_layer_t layer, uint32_t zoom_x, ui
 #define SAT_VDP2_ROTATION_PARAMETER_B           1u  /* set B only */
 #define SAT_VDP2_ROTATION_PARAMETER_COEFFICIENT 2u  /* per line: the coefficient
                                                      * flag bit picks the image */
+#define SAT_VDP2_ROTATION_PARAMETER_WINDOW      3u  /* per dot: the rotation
+                                                     * window picks the image */
 
 /* Coefficient entry flags (figure 6.7 bit 15; both may be given). In
  * parameter mode A or B a flagged line is hidden; in mode COEFFICIENT a
@@ -302,8 +304,8 @@ sat_result_t sat_vdp2_rotation_release(void);
 sat_result_t sat_vdp2_rotation_set_enabled(uint8_t enabled);
 sat_result_t sat_vdp2_rotation_set_priority(uint8_t priority);
 
-/* Changes the parameter mode live (RPMD): SAT_VDP2_ROTATION_PARAMETER_A, B
- * or COEFFICIENT. The window mode is not supported: SAT_ERR_INVALID_ARG.
+/* Changes the parameter mode live (RPMD): SAT_VDP2_ROTATION_PARAMETER_A, B,
+ * COEFFICIENT or WINDOW.
  * While RBG1 is visible the parameter mode must stay A (manual p06_30,
  * p06_35: RBG1 reads parameter set B only) - refused with
  * SAT_ERR_INVALID_ARG. */

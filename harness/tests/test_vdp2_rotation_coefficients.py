@@ -138,8 +138,8 @@ class RotationCoefficientsTests(unittest.TestCase):
         self.assertEqual(self.r["transition_result"], [SAT_OK] * 4)
 
     def test_illegal_combinations_are_refused(self):
-        # The rotation window mode (RPMD 3) needs a register this manager
-        # does not model; a region with byte bit 7 set is not what RPTA
+        # RPMD has two bits, so mode 4 does not exist; a region with byte
+        # bit 7 set is not what RPTA
         # would read (its bit 6 is ignored and fixed, p06_32).
         self.assertEqual(self.r["refused_set_window"], SAT_ERR_INVALID_ARG)
         self.assertEqual(self.r["refused_configure_window"], SAT_ERR_INVALID_ARG)

@@ -135,6 +135,12 @@ extern "C" sat_result_t sat_vdp2_window_clear(uint8_t window) {
     return SAT_OK;
 }
 
+extern "C" sat_result_t sat_vdp2_rotation_window_set(uint8_t w0, uint8_t w1, uint8_t logic_and) {
+    SAT_TRY(saturn::core::require_initialized());
+    const cmp::ScreenWindow window{w0, w1, logic_and != 0u, cmp::kAreaOff};
+    return hal::set_rotation_window(window) ? SAT_OK : SAT_ERR_INVALID_ARG;
+}
+
 extern "C" void sat_vdp2_screen_window_default(sat_vdp2_screen_t screen,
                                                sat_vdp2_screen_window_t* out_config) {
     if (out_config == nullptr) return;

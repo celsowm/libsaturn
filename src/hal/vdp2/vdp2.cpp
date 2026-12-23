@@ -124,6 +124,7 @@ bool g_compose_used = false;
 compose::Window g_window[2];
 bool g_window_on[2];
 compose::ScreenWindow g_screen_window[compose::kScreenCount];
+compose::ScreenWindow g_rotation_window;   /* where RBG0 draws image B (RPMD 3) */
 uint8_t g_mosaic_w = 1u;
 uint8_t g_mosaic_h = 1u;
 uint8_t g_mosaic_mask = 0u;
@@ -455,6 +456,7 @@ void reset_color_ops() {
     g_compose_used = false;
     for (bool& on : g_window_on) on = false;
     for (compose::ScreenWindow& s : g_screen_window) s = compose::ScreenWindow{};
+    g_rotation_window = compose::ScreenWindow{};
     g_mosaic_w = g_mosaic_h = 1u;
     g_mosaic_mask = 0u;
     g_cc_layer_bits = 0u;
@@ -1252,6 +1254,7 @@ void rot_write_all(bool may_write_table) {
         /* Bitmap format: the palette number and the picture's base for both
          * parameter sets. RBG1 never coexists with it, so RBMP is free. */
         merge_reg(0x02Eu, 0x0007u, r.bmpnb);
+        merge_reg(kOffPlsz, 0xF000u, r.plsz_b);
         merge_reg(0x03Eu, 0x0070u, r.mpofr_b);
     }
     /* The region address and both coefficient offsets switch tables: during
@@ -1400,6 +1403,7 @@ void commit_compose() {
     }
     uint16_t wctl[4];
     compose::compose_wctl(g_screen_window, wctl);
+    wctl[3] = static_cast<uint16_t>(wctl[3] | compose::rotation_window_byte(g_rotation_window));
     if (g_palette_window) wctl[2] = static_cast<uint16_t>(wctl[2] | compose::kWctlcSpriteHidesWindow);
     for (uint8_t i = 0u; i < 4u; ++i) set_reg(0x0D0u + 2u * i, wctl[i]);
     set_reg(0x022u, compose::compose_mzctl(g_mosaic_w, g_mosaic_h, g_mosaic_mask));
@@ -1428,12 +1432,29 @@ void clear_window(uint8_t index) {
         if (index == 0u) s.w0 = compose::kAreaOff;
         else s.w1 = compose::kAreaOff;
     }
+    if (index == 0u) g_rotation_window.w0 = compose::kAreaOff;
+    else g_rotation_window.w1 = compose::kAreaOff;
     g_compose_used = true;
     commit_compose();
 }
 
 bool window_in_use(uint8_t index) {
     return index < 2u && g_window_on[index];
+}
+
+bool set_rotation_window(const compose::ScreenWindow& config) {
+    if (config.w0 > compose::kAreaOutside || config.w1 > compose::kAreaOutside ||
+        config.sw != compose::kAreaOff) {
+        return false;
+    }
+    if ((config.w0 != compose::kAreaOff && !g_window_on[0]) ||
+        (config.w1 != compose::kAreaOff && !g_window_on[1])) {
+        return false;
+    }
+    g_rotation_window = config;
+    g_compose_used = true;
+    commit_compose();
+    return true;
 }
 
 bool set_screen_window(uint8_t screen, const compose::ScreenWindow& config) {

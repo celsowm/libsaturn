@@ -22,9 +22,9 @@
  *     region | 0x80.
  *   - p06_34 (6.3.5), p06_35: RPMD selects the parameter mode: 0 A only,
  *     1 B only, 2 per-line A/B by the coefficient's most significant bit,
- *     3 window switching (RPAWIN). Mode 3 needs the rotation window
- *     control register, which this manager does not model: validate refuses
- *     it rather than silently misrender.
+ *     3 switching by the rotation parameter window (WCTLD low byte, p08_10):
+ *     B is drawn inside the effective area, A outside it. The window itself
+ *     belongs to the composition policy (compose_logic.hpp).
  *   - p06_40 (6.4), p06_42: KTCTL carries one coefficient contract per set:
  *     enable (RAKTE/RBKTE), data size 2 or 1 words (RAKDBS/RBKDBS), mode
  *     kx ky / kx / ky / Xp (RAKMD/RBKMD) and line-colour composition
@@ -107,7 +107,7 @@ struct Layer {
      * the whole A+B region must fit in VRAM when B is read (p06_30, p06_32).
      * sat_vdp2_rotation_write_params fills it. */
     uint32_t table_address;
-    uint8_t parameter_mode;    /* RPMD 0..2; 3 (window) is refused */
+    uint8_t parameter_mode;    /* RPMD 0..3 */
     Coefficients coefficients_a;
     Coefficients coefficients_b;
     uint8_t ktaof;             /* KTAOF bits 2-0: A's coefficient table offset */
@@ -167,7 +167,6 @@ inline Status validate_table(const Layer& l) {
 inline Status validate(const Layer& l) {
     if (l.priority > 7u || l.over > 3u || l.ktaof > 7u || l.ktaof_b > 7u) return Status::BadFormat;
     if (l.parameter_mode > 3u) return Status::BadFormat;
-    if (l.parameter_mode == 3u) return Status::BadFormat;   /* RPAWIN not modeled (p06_34) */
     if (l.colors == nbg::Colors::C16M) return Status::BadFormat;
     if (l.coefficients_a.mode > 3u || l.coefficients_b.mode > 3u) return Status::BadFormat;
     if (l.bitmap) {
@@ -308,6 +307,11 @@ inline Registers compose(const Layer& l) {
         r.mpofr = static_cast<uint16_t>((nbg::map_value(l.plane_address[0], size) >> 6u) & 7u);
     }
     r.ovpnra = l.over_pattern_name;
+    /* A bitmap has no B map, but set B still needs its screen-over mode, or
+     * it keeps repeating the picture. */
+    if (l.bitmap && l.parameter_mode != 0u) {
+        r.plsz_b = static_cast<uint16_t>((l.over & 3u) << 14u);
+    }
     r.rpmd = static_cast<uint16_t>(l.parameter_mode & 3u);
     r.ktctl = static_cast<uint16_t>(ktctl_of(l.coefficients_a, 0u) | ktctl_of(l.coefficients_b, 8u));
     r.ktaof = static_cast<uint16_t>((l.ktaof & 7u) | ((l.ktaof_b & 7u) << 8u));
@@ -328,7 +332,7 @@ inline Registers compose(const Layer& l) {
      * modes). Per-line coefficient switching also reads the B map at the
      * line where the boundary is. */
     const bool rb_b_needed = !l.bitmap && (l.rbg1.enabled
-        || (l.parameter_mode == 1u)
+        || (l.parameter_mode == 1u || l.parameter_mode == 3u)
         || (l.parameter_mode == 2u
             && (l.coefficients_a.enabled || l.coefficients_b.enabled)));
     if (l.rbg1.enabled) {
