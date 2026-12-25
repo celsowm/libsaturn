@@ -288,17 +288,20 @@ uint8_t sat_vdp1_min_swap_fields(void);
  * list's swap has been asked for: build the commands, call
  * sat_vdp1_wait_swap_requested(), set the VDP2 layer state, then
  * sat_end_frame (which would wait for that swap anyway, so this costs
- * nothing extra). While it is on, layer scroll, zoom and line-scroll or
- * cell-scroll table changes reach the registers only at that replay or at an
+ * nothing extra). While it is on, layer scroll, zoom and line-scroll,
+ * cell-scroll or line-window table changes reach the registers only at that replay or at an
  * explicit sat_vdp2_layers_commit(), even when set inside a VBlank: a program
  * that stops submitting lists must commit them itself, and so must one that
  * turns this off with changes pending. Layer priority and enable are still
  * written at once as well. Off by default and after sat_init; 0 or 1, else
- * SAT_ERR_INVALID_ARG. */
+ * SAT_ERR_INVALID_ARG.
+ * Height 448 (always AUTO) works the same way: the replay happens in the
+ * VBlank before the first of the two fields that show the list. */
 sat_result_t sat_vdp1_set_swap_commits_vdp2(uint8_t enable);
 
 /* SAT_VDP1_FRAME_ON_SUBMIT: returns once the last submitted list's swap has
- * been asked for (at once if none is outstanding, or in AUTO mode). Unlike
+ * been asked for (at once if none is outstanding, or in AUTO mode). Height 448
+ * waits until the last list is about to be shown instead. Unlike
  * sat_wait_vblank it never waits for a further VBlank. Bounded like the other
  * VDP1 waits. */
 sat_result_t sat_vdp1_wait_swap_requested(void);

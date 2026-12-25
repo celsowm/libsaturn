@@ -13,6 +13,7 @@
  * its registers are: what the setters write, and what waits for the replay. */
 namespace vdp2 = saturn::hal::vdp2;
 namespace nbg = saturn::hal::vdp2::nbg;
+namespace compose = saturn::hal::vdp2::compose;
 
 constexpr uintptr_t kRegisters = 0x25F80000u;
 constexpr uint32_t kMapBytes = 0x10000u;
@@ -37,6 +38,41 @@ static nbg::Layer layer(uint32_t line_table) {
 }
 static uint32_t line_table() {   /* LSTA0, a word address */
     return ((static_cast<uint32_t>(reg(0x0A0u)) << 16u) | reg(0x0A2u)) << 1u;
+}
+
+static uint32_t window_table() {   /* LWTA0, a word address */
+    return ((static_cast<uint32_t>(reg(0x0D8u) & 7u) << 16u) | reg(0x0DAu)) << 1u;
+}
+
+/* RBG0 alone in window mode: parameter set B's own plane map must reach the
+ * registers, counted in RBG0's pages, without RBG1's NBG0 bits. */
+static void set_b_map() {
+    namespace rot = saturn::hal::vdp2::rot;
+    rot::Layer l{};
+    l.enabled = true;
+    l.colors = nbg::Colors::C16;
+    l.char_2x2 = true;
+    l.pages_x = l.pages_y = 1u;
+    l.priority = 5u;
+    l.transparent = true;
+    l.over = 2u;
+    l.name_banks = 1u << nbg::kBankA1;
+    l.char_banks = 1u << nbg::kBankA0;
+    l.table_address = 0x63000u;
+    l.parameter_mode = 3u;
+    l.map_b.pages_x = l.map_b.pages_y = 1u;
+    l.map_b.over = 2u;
+    for (uint32_t p = 0u; p < 16u; ++p) {
+        l.plane_address[p] = 0x20000u;
+        l.map_b.plane_address[p] = 0x24000u + (p & 3u) * 0x1000u;   /* 4 KiB: 2-word names, 2x2 cells */
+    }
+    const uint16_t chctla = reg(0x028u), pncn0 = reg(0x030u);
+    assert(vdp2::rot_configure(l) == vdp2::NbgResult::Ok);
+    vdp2::commit_layers();
+    assert((reg(0x03Au) & 0xF000u) == 0x8000u);
+    assert((reg(0x03Eu) & 0x0070u) == 0u);
+    for (uint32_t r = 0u; r < 8u; ++r) assert(reg(0x060u + 2u * r) == (r & 1u ? 0x2726u : 0x2524u));
+    assert(reg(0x028u) == chctla && reg(0x030u) == pncn0);
 }
 
 int main() {
@@ -80,6 +116,19 @@ int main() {
     assert(reg(0x078u) == 2u && reg(0x07Cu) == 3u);
     assert(line_table() == 0x34000u && reg(0x09Au) != scrctl);
 
+    /* A line window's first table is written at once, the next one waits. */
+    compose::Window window{};
+    window.rect = {0u, 95u, 1023u, 447u};
+    window.line = true;
+    window.line_table = 0x66000u;
+    assert(vdp2::set_window(0u, window));
+    assert(window_table() == 0x66000u);
+    window.line_table = 0x67000u;
+    assert(vdp2::set_window(0u, window));
+    assert(window_table() == 0x66000u);
+    vdp2::commit_layers();
+    assert(window_table() == 0x67000u);
+
     /* Turning it off writes nothing; what was pending goes out at the replay. */
     vdp2::nbg_set_scroll(0u, 13u, 0u, 23u, 0u);
     vdp2::defer_nbg_scroll(false);
@@ -88,6 +137,9 @@ int main() {
     assert(reg(0x070u) == 13u && reg(0x074u) == 23u);
     vdp2::nbg_set_scroll(0u, 14u, 0u, 24u, 0u);
     assert(reg(0x070u) == 14u && reg(0x074u) == 24u);
+
+    vdp2::nbg_release(0u);   /* it holds the banks */
+    set_b_map();
 
     std::puts("vdp2 scroll defer: ok");
     return 0;

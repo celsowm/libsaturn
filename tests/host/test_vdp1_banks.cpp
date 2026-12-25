@@ -132,6 +132,7 @@ namespace {
 
 bool g_display_vblank = false;
 bool g_display_odd = false;
+bool g_odd_late = false;     /* TVSTAT.ODD changes 20 polls into VBlank, not with the interrupt */
 
 alignas(4) volatile uint8_t g_regs[0x20];
 volatile uint16_t& reg(uint32_t offset) { return *reinterpret_cast<volatile uint16_t*>(g_regs + offset); }
@@ -224,7 +225,7 @@ void Model::step() {
     const bool vblank = (tick % 400u) < 60u;
     if (vblank && !g_display_vblank) {
         g_display_vblank = true;
-        g_display_odd = !g_display_odd;
+        if (!g_odd_late) g_display_odd = !g_display_odd;
         ++vblanks;
         in_irq = true;
         vd::on_vblank_in();
@@ -239,6 +240,13 @@ void Model::step() {
             remaining = 0;
             ++started;
         }
+    }
+    if (g_odd_late && tick % 400u == 20u) g_display_odd = !g_display_odd;
+    if (!vblank && g_display_vblank) {
+        g_display_vblank = false;
+        in_irq = true;
+        vd::on_vblank_out();
+        in_irq = false;
     }
     g_display_vblank = vblank;
     /* A manual framebuffer change asked for while a list runs would show it half drawn. */
@@ -733,6 +741,47 @@ void interlace_tests() {
     vd::begin_frame(0u);
     assert(vd::frame_commands() != nullptr);
     assert(bank_of(vd::frame_commands()) != bank);
+
+    /* set_swap_commits_vdp2: once per list, in the VBlank after the one that published it, and wait_swap_requested
+     * returns only then. */
+    vd::set_swap_commits_vdp2(true);
+    vd::wait_swap_requested();
+    const int commits = g_layer_commits;
+    g_layer_commits_outside_vblank = 0;
+    assert(vd::push_polygon(polygon) == SAT_OK);
+    const uint16_t shown = root_link();
+    vd::submit();
+    while (root_link() == shown) poll();
+    assert(g_layer_commits == commits);
+    const uint32_t published = g_model.vblanks;
+    while (g_layer_commits == commits) poll();
+    vd::wait_swap_requested();
+    assert(g_layer_commits == commits + 1 && g_model.vblanks == published + 1u);
+    cpu_work(4000u);
+    assert(g_layer_commits == commits + 1 && g_layer_commits_outside_vblank == 0);
+    vd::set_swap_commits_vdp2(false);
+
+    /* A draw takes the lines of the field that shows it, one after the field on display, and keeps them until the
+     * swap, whether TVSTAT.ODD changes with the VBlank-IN interrupt or after it. */
+    for (int late = 0; late < 2; ++late) {
+        g_odd_late = late != 0;
+        for (int frame = 0; frame < 6; ++frame) {
+            while (g_display_vblank) poll();
+            vd::begin_frame(0u);
+            assert(vd::push_polygon(polygon) == SAT_OK);
+            vd::submit();
+            for (int field = 0; field < 3; ++field) {
+                while (g_display_vblank) poll();
+                const uint16_t lines = g_display_odd ? 0x000Cu : 0x0008u;
+                while (!g_display_vblank) {
+                    assert((reg(0x02u) & 0x000Cu) == lines);
+                    poll();
+                }
+                assert((reg(0x02u) & 0x000Cu) == lines);
+            }
+        }
+    }
+    g_odd_late = false;
     vd::set_register_window(nullptr, nullptr);
 }
 

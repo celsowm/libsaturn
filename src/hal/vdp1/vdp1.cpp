@@ -154,6 +154,10 @@ uint16_t g_height = 224;
 bool g_double_interlace = false;
 uint8_t g_interlace_bank = 0u;
 volatile uint32_t g_interlace_publish_frame = 0u;
+/* A list was published at the last VBlank-IN: its first field is shown after the next one. */
+volatile bool g_interlace_show_due = false;
+/* TVSTAT.ODD of the last field shown, read at its VBlank-OUT. */
+volatile bool g_shown_odd = false;
 volatile uint32_t g_interlace_pending_base = 0u;
 /* END command of the list waiting for its pair boundary, published with the root (g_published_end). */
 uint16_t g_interlace_pending_end = 0u;
@@ -267,6 +271,8 @@ void init(uint16_t width, uint16_t height, uint16_t /* clear_color */) {
     g_interlace_bank = 0u;
     g_interlace_pending_base = 0u;
     g_interlace_pending_end = 0u;
+    g_interlace_show_due = false;
+    g_shown_odd = false;
     g_build_bank = 0u;
     g_published_bank = 1u;
     g_list_submitted = false;
@@ -1325,14 +1331,30 @@ bool wait_draw_end() {
     return wait_until([] { return list_ended(); }, 2u);
 }
 
+bool needs_vblank_out() { return g_double_interlace; }
+
+/* One-cycle swaps every field, right after this interrupt. FBCR changes here
+ * and not at VBlank-IN: a long list still draws until the swap, and its last
+ * commands would land on the other field's lines (VDP1 manual 4.2: write it
+ * just after VBlank-OUT). By now TVSTAT.ODD names the field about to be shown;
+ * the draw starting with it is shown in the next one. An odd field holds lines
+ * 0, 2, 4... (VDP2 manual 2.5: VCT0 is 0 in it), which DIL = 0 draws. */
+void on_vblank_out() {
+    if (!g_double_interlace) return;
+    const bool odd = (vdp2::read_tvstat() & 0x0002u) != 0u;
+    g_shown_odd = odd;
+    FBCR = static_cast<uint16_t>(0x0008u | (odd ? 0x0004u : 0u));
+}
+
 void on_vblank_in() {
     if (g_double_interlace) {
-        /* One-cycle swaps every field. The next draw is displayed one field
-         * after the upcoming display field, so draw the opposite parity.
-         * TVSTAT.ODD already describes the upcoming field at VBlank-IN.
-         * VDP1 manual 4.2: DIE=1, DIL selects source-coordinate parity. */
-        const uint16_t odd = (vdp2::read_tvstat() & 0x0002u) != 0u;
-        FBCR = static_cast<uint16_t>(0x0008u | (odd ? 0u : 0x0004u));
+        /* The draw that starts at the coming swap is shown a field later: in
+         * the same kind of field as the one that just ended. */
+        const bool odd = g_shown_odd;
+        if (g_interlace_show_due) {
+            g_interlace_show_due = false;
+            if (g_swap_commits_vdp2) vdp2::commit_layers();
+        }
         /* Publish before the EVEN draw, retaining that scene for ODD too.
          * This prevents a weave pair from combining different pose lists. */
         const uint32_t base = g_interlace_pending_base;
@@ -1341,6 +1363,7 @@ void on_vblank_in() {
             publish_root(base);
             g_interlace_publish_frame = g_vblank_ins;
             g_interlace_pending_base = 0u;
+            g_interlace_show_due = true;
         }
     }
     g_vblank_ins = g_vblank_ins + 1u;
@@ -1375,6 +1398,11 @@ void set_swap_commits_vdp2(bool enable) {
  * the VBlank does; otherwise at the next VBlank-IN (by the handler, or by this
  * poll with interrupts stopped). Bounded like the other VDP1 waits. */
 void wait_swap_requested() {
+    if (g_double_interlace) {
+        /* Up to two fields to the pair boundary, and one more until the list is shown. */
+        (void)wait_until([] { return g_interlace_pending_base == 0u && !g_interlace_show_due; }, 4u);
+        return;
+    }
     if (!g_on_submit || g_hold_pending_swap) return;
     for (uint32_t n = 0u; n < 4u + g_min_swap_fields && g_swap_state == kSwapPending; ++n) {
         (void)spin_until([] {

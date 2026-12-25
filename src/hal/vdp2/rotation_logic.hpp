@@ -251,6 +251,7 @@ struct Registers {
     uint16_t ramctl_rdbs;
     uint16_t chctlb;    /* bits 14-8 (R0BMEN 9, R0BMSZ 10 for a bitmap) */
     uint16_t bmpnb;     /* R0BMP bits 2-0: a bitmap's palette number bits 6-4 */
+    bool b_map;        /* plsz_b, mpofr_b, mp_b and ovpnrb hold a map to write */
     uint16_t chctla;   /* RBG1 takeover: N0CHCN bits 6-4, N0CHSZ bit 0 - only when rbg1.enabled */
     uint16_t pnc0;      /* PNCN0 (RBG1 takeover): bit 15, 14, 9, 8, 7-5, 4-0 - only when rbg1.enabled */
     uint16_t pncr;
@@ -343,6 +344,7 @@ inline Registers compose(const Layer& l) {
                                        ((l.rbg1.palette_supp & 7u) << 5u) |
                                        (l.rbg1.char_number_supp & 0x1Fu));
     }
+    r.b_map = rb_b_needed;
     if (rb_b_needed) {
         const uint16_t plsz_b = static_cast<uint16_t>(l.map_b.pages_y == 2u ? 3u
                                                         : (l.map_b.pages_x == 2u ? 1u : 0u));
@@ -351,7 +353,9 @@ inline Registers compose(const Layer& l) {
          * default: the B map is emitted for parameter-mode switching even
          * when RBG1 is off (where no validate pass has run over map_b), so
          * its plane size must never collapse to zero under map_value. */
-        const uint32_t b_size = nbg::page_bytes(l.rbg1.pn_one_word, l.rbg1.char_2x2);
+        /* RBG0 reads the B map with its own cell format, RBG1 with its own. */
+        const uint32_t b_size = l.rbg1.enabled ? nbg::page_bytes(l.rbg1.pn_one_word, l.rbg1.char_2x2)
+                                               : nbg::page_bytes(l.pn_one_word, l.char_2x2);
         for (uint8_t p = 0u; p < kPlanes; p += 2u) {
             const uint32_t v0 = nbg::map_value(l.map_b.plane_address[p], b_size);
             const uint32_t v1 = nbg::map_value(l.map_b.plane_address[p + 1u], b_size);

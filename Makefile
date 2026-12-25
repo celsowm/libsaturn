@@ -750,7 +750,7 @@ HOST_TEST_EXTRA_test_water_prepare := src/graphics/3d/rendering/water_prepare.cp
 HOST_TEST_EXTRA_test_water_actor := src/graphics/3d/rendering/water_actor.cpp src/graphics/3d/rendering/water.cpp
 HOST_TEST_EXTRA_test_water_view := src/graphics/vdp2/water_view.cpp src/physics/3d/water_regions.cpp src/physics/3d/water_volume.cpp
 HOST_TEST_EXTRA_test_vdp2_environment := src/graphics/vdp2/environment.cpp
-HOST_TEST_EXTRA_test_vdp2_floor := src/graphics/vdp2/floor.cpp src/core/math3d/api.cpp
+HOST_TEST_EXTRA_test_vdp2_floor := src/graphics/vdp2/floor.cpp src/core/math3d/api.cpp src/core/math2d/api.cpp
 HOST_TEST_EXTRA_test_ram_cart_api := src/storage/cartridge/api.cpp src/core/memory/api.cpp
 HOST_TEST_EXTRA_test_ram_cart_1m := src/storage/cartridge/api.cpp src/core/memory/api.cpp
 HOST_TEST_EXTRA_test_abus_api := src/storage/cartridge/abus.cpp
@@ -883,7 +883,7 @@ test: $(HOST_TEST_BINS)
 	for t in $(HOST_TEST_BINS); do \
 		./$$t; result=$$?; \
 		if [ $$result -eq 77 ]; then skipped=$$((skipped + 1)); \
-		elif [ $result -ne 0 ]; then echo "[test] FAILED: $t (exit $result)"; fail=1; fi; \
+		elif [ $$result -ne 0 ]; then echo "[test] FAILED: $$t (exit $$result)"; fail=1; fi; \
 	done; \
 	if [ $$fail -ne 0 ]; then echo "[test] FAILED"; exit 1; fi; \
 	if [ $$skipped -eq 0 ]; then echo "[test] all host tests passed"; \

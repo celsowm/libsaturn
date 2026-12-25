@@ -1251,6 +1251,14 @@ void rot_write_all(bool may_write_table) {
         merge_reg(0x0F8u, 0x0007u, 0u);
         g_rbg1_takeover_live = false;
     }
+    if (r.b_map && !g_rot.rbg1.enabled) {
+        /* RBG0 alone, showing parameter set B on some dots: the same map
+         * registers, none of the ones RBG1 shares with NBG0. */
+        merge_reg(kOffPlsz, 0xF000u, r.plsz_b);
+        merge_reg(0x03Eu, 0x0070u, r.mpofr_b);
+        for (uint32_t i = 0u; i < 8u; ++i) set_reg(0x060u + 2u * i, r.mp_b[i]);
+        set_reg(0x0BAu, r.ovpnrb);
+    }
     if (g_rot.bitmap) {
         /* Bitmap format: the palette number and the picture's base for both
          * parameter sets. RBG1 never coexists with it, so RBMP is free. */
@@ -1422,10 +1430,12 @@ void commit_compose() {
 bool set_window(uint8_t index, const compose::Window& window) {
     if (index > 1u || !compose::rect_valid(window.rect)) return false;
     if (window.line && !compose::line_table_valid(window.line_table)) return false;
+    /* A line window's next table waits for the replay with the scroll tables. */
+    const bool hold = g_defer_nbg_scroll && g_window_on[index] && g_window[index].line && window.line;
     g_window[index] = window;
     g_window_on[index] = true;
     g_compose_used = true;
-    commit_compose();
+    if (!hold) commit_compose();
     return true;
 }
 

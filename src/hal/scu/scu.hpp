@@ -11,6 +11,7 @@ void init_interrupts();
 void shutdown_interrupts();
 /* VBlank-IN handler work: keeps the frame clock observed every frame. */
 void on_vblank_in();
+void on_vblank_out();
 /* Times VBlank-IN stopped arriving and wait_vblank went back to polling. */
 uint32_t irq_fallbacks();
 /* Calibrates the display-frame clock; needs the display already enabled. */
