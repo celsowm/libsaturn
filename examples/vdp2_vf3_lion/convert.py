@@ -178,6 +178,23 @@ def rasterise_floor(layer, height, texture, tri, which):
                 height[py * GRID + px] = y_world
 
 
+def fill_gaps(picture):
+    """The platform top has floor only under the carpets and their ends. The
+    empty dots show along the canvas's cut and through gaps between panels:
+    next to a floor they repeat its edge, further away they get a patch of the
+    marble at one end of the platform (16 dots in from the edge of the map)."""
+    empty, bleed = (8, 6, 6), 4
+    patch = [[picture[(SPLIT + 4 + j) * SIZE + 14 + i] for i in range(32)] for j in range(48)]
+    floor = picture[SPLIT * SIZE:]
+    for y in range(SPLIT, SIZE):
+        for x in range(SIZE):
+            if floor[(y - SPLIT) * SIZE + x] != empty:
+                continue
+            near = [floor[(y + d - SPLIT) * SIZE + x] for k in range(1, bleed + 1) for d in (-k, k)
+                    if SPLIT <= y + d < SIZE]
+            picture[y * SIZE + x] = next((c for c in near if c != empty), patch[(y - SPLIT) % 48][x % 32])
+
+
 def panels(tris):
     """Merges the triangles of one mesh that share an axis plane and touch."""
     groups = {}
@@ -483,7 +500,7 @@ def outline(points, s, c, focal, size):
 def visibility(corners, found, opaque, steps):
     """The sectors each panel is seen from. Walks each view front to back in
     main.c's painting order reversed and keeps what is not yet covered."""
-    size, focal = (480, 336), 300                     # the widest zoom at 1.5 dots a dot
+    size, focal = (960, 672), 600                     # the widest zoom at 3 dots a dot, for slivers
     eye_y = world((0, EYE_Y, 0))[1]
     top = world((0, STEPS[-1][1], 0))[1]
     deck = world((0, DECK_Y, 0))[1] + 2
@@ -575,6 +592,7 @@ def main():
             if colour:
                 kinds[py >= SPLIT].append(colour)
             picture.append(colour or (8, 6, 6))
+    fill_gaps(picture)
     image = Image.new("RGB", (SIZE, SIZE))
     image.putdata(picture)
     image.save(here / "floor_preview.png")

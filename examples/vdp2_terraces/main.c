@@ -19,7 +19,7 @@
 #include "saturn/time.h"
 #include "saturn/vdp2_compose.h"
 #include "saturn/vdp2_layers.h"
-#include "saturn/vdp2_rotation_coefficients.h"
+#include "saturn/vdp2_floor.h"
 #include "example_util.h"
 
 enum {
@@ -72,6 +72,7 @@ static uint32_t rate;                        /* redraws per second over the last
 static uint16_t spans[HEIGHT][2];
 static uint32_t coefficients[HEIGHT];
 static int eye_x, eye_z, cosine, sine;
+static uint16_t view_angle;
 
 volatile struct { uint32_t angle, views, field, longest_gap, slave_tasks, draw_ticks, load, cpu_uploads; } g_terraces;
 
@@ -214,6 +215,28 @@ static point_t camera_point(int x, int height, int z) {
                      (int)(((int64_t)rx * sine + (int64_t)rz * cosine) >> 16)};
 }
 
+/* Whether every camera point is left of the strip or every one is right of it.
+ * Nothing between them can then reach its columns, whatever the near plane
+ * cuts off, so the shape is skipped before any division. */
+static int beside(const strip_t* strip, const point_t* p, unsigned count) {
+    const int left = strip->left * 2 - WIDTH / 2 - 1;
+    const int right = strip->right * 2 - WIDTH / 2 + 1;
+    int all_left = 1, all_right = 1;
+    for (unsigned i = 0; i < count; ++i) {
+        const int x = p[i].x * FOCAL;
+        if (x > left * p[i].z) all_left = 0;
+        if (x < right * p[i].z) all_right = 0;
+    }
+    return all_left || all_right;
+}
+
+/* beside() for everything that stands on the rectangle (x0, z0)-(x1, z1). */
+static int hidden(const strip_t* strip, int x0, int z0, int x1, int z1) {
+    const point_t corners[4] = {camera_point(x0, 0, z0), camera_point(x1, 0, z0),
+                                camera_point(x1, 0, z1), camera_point(x0, 0, z1)};
+    return beside(strip, corners, 4);
+}
+
 static unsigned clip_near(const point_t input[4], point_t output[5]) {
     unsigned count = 0;
     point_t previous = input[3];
@@ -233,11 +256,13 @@ static unsigned clip_near(const point_t input[4], point_t output[5]) {
     return count;
 }
 
-/* Canvas points (a column is two screen dots) in 24.8. Returns 0 when the quad is behind the near plane. */
-static unsigned project(const point_t world[4], screen_point_t screen[5]) {
+/* Canvas points (a column is two screen dots) in 24.8. Returns 0 when the quad
+ * is behind the near plane or beside the strip. */
+static unsigned project(const strip_t* strip, const point_t world[4], screen_point_t screen[5]) {
     point_t view[4];
     point_t clipped[5];
     for (unsigned i = 0; i < 4; ++i) view[i] = camera_point(world[i].x, world[i].y, world[i].z);
+    if (beside(strip, view, 4)) return 0;
     const unsigned count = clip_near(view, clipped);
     if (count < 3) return 0;
     for (unsigned i = 0; i < count; ++i) {
@@ -300,7 +325,7 @@ static int line_run(const strip_t* strip, int y, int* left, int* right) {
 
 static void quad(strip_t* strip, const point_t world[4], uint8_t color) {
     screen_point_t screen[5];
-    const unsigned count = project(world, screen);
+    const unsigned count = project(strip, world, screen);
     if (count == 0) return;
     int top, bottom;
     trace(strip, screen, count, &top, &bottom);
@@ -319,6 +344,7 @@ static void wall(const strip_t* strip, int x0, int z0, int x1, int z1, int low, 
     point_t end[2] = {camera_point(x0, 0, z0), camera_point(x1, 0, z1)};
     int32_t u[2] = {0, (texture->width * repeat) << 16};
     if (end[0].z < NEAR * 256 && end[1].z < NEAR * 256) return;
+    if (beside(strip, end, 2)) return;
     for (unsigned i = 0; i < 2; ++i) {
         if (end[i].z >= NEAR * 256) continue;
         const point_t* other = &end[i ^ 1u];
@@ -414,6 +440,7 @@ static void wall(const strip_t* strip, int x0, int z0, int x1, int z1, int low, 
 static void column_post(const strip_t* strip, int x, int z, int camera_x, int camera_z) {
     const int x0 = x - POST_HALF, x1 = x + POST_HALF;
     const int z0 = z - POST_HALF, z1 = z + POST_HALF;
+    if (hidden(strip, x0, z0, x1, z1)) return;
     if (camera_z < z0) wall(strip, x0, z0, x1, z0, FOOT, POST_RISE, &post[0], 1);
     if (camera_z > z1) wall(strip, x0, z1, x1, z1, FOOT, POST_RISE, &post[1], 1);
     if (camera_x < x0) wall(strip, x0, z0, x0, z1, FOOT, POST_RISE, &post[1], 1);
@@ -436,6 +463,7 @@ static void posts(const strip_t* strip, int behind, int camera_x, int camera_z) 
 static void step_block(strip_t* strip, int z0, int z1, int height, int camera_x, int camera_z) {
     const point_t tread[4] = {{-STEP_HALF, height, z0}, {STEP_HALF, height, z0},
                               {STEP_HALF, height, z1}, {-STEP_HALF, height, z1}};
+    if (hidden(strip, -STEP_HALF, z0, STEP_HALF, z1)) return;
     if (camera_z < z0) wall(strip, -STEP_HALF, z0, STEP_HALF, z0, FOOT, height, &block[0], 1);
     if (camera_x < -STEP_HALF) wall(strip, -STEP_HALF, z1, -STEP_HALF, z0, FOOT, height, &block[1], 1);
     if (camera_x > STEP_HALF) wall(strip, STEP_HALF, z0, STEP_HALF, z1, FOOT, height, &block[1], 1);
@@ -462,9 +490,12 @@ static void court_side(strip_t* strip, int ax, int az, int nx, int nz, int dim) 
         {nx * COURT + ax * COURT, GALLERY_RISE, nz * COURT + az * COURT},
         {nx * GALLERY + ax * GALLERY, GALLERY_RISE, nz * GALLERY + az * GALLERY},
         {nx * GALLERY - ax * GALLERY, GALLERY_RISE, nz * GALLERY - az * GALLERY}};
-    /* Behind the eye's forward half-plane nothing of this side can show. */
-    if (camera_point(under[0].x, 0, under[0].z).z < NEAR * 256 &&
-        camera_point(under[1].x, 0, under[1].z).z < NEAR * 256) return;
+    /* Behind the eye's forward half-plane, or beside the strip, nothing of
+     * this side can show. */
+    point_t corner[4];
+    for (unsigned i = 0; i < 4; ++i) corner[i] = camera_point(under[i].x, 0, under[i].z);
+    if (corner[0].z < NEAR * 256 && corner[1].z < NEAR * 256) return;
+    if (beside(strip, corner, 4)) return;
     wall(strip, under[0].x, under[0].z, under[1].x, under[1].z, FOOT, GALLERY_RISE, &bay[dim], 10);
     wall(strip, under[0].x, under[0].z, under[1].x, under[1].z, GALLERY_RISE, COURT_RISE, &bay[dim], 10);
     quad(strip, under, WOOD * 16 + 4);
@@ -481,6 +512,7 @@ static void flight(strip_t* strip, int side, int camera_x) {
     const int near_z = side * FLIGHT_NEAR;
     const int far_z = side * GALLERY;
     if (camera_point(0, 0, near_z).z < NEAR * 256) return;
+    if (hidden(strip, -FLIGHT_STEPS / 2 * FLIGHT_RUN, near_z, FLIGHT_STEPS / 2 * FLIGHT_RUN, far_z)) return;
     for (int pass = 0; pass < 2; ++pass) {
         for (int n = 0; n < FLIGHT_STEPS; ++n) {
             const int i = pass ? FLIGHT_STEPS - 1 - n : n;
@@ -608,11 +640,11 @@ static void make_picture(uint32_t picture, uint32_t window_table) {
     upload(picture);
 
     screen_point_t screen[5];
-    const unsigned count = project(terrace_top, screen);
     int first = 0, end = 0;
     strip_t* strip = &strips[0];
     strip->left = 0;
     strip->right = COLUMNS;
+    const unsigned count = project(strip, terrace_top, screen);
     if (count) trace(strip, screen, count, &first, &end);
     for (int y = 0; y < HEIGHT; ++y) {
         int left = 0, right = 0;
@@ -627,39 +659,37 @@ static void make_picture(uint32_t picture, uint32_t window_table) {
     sat_example_must(sat_vdp2_vram_write_words(window_table / 2, spans[0], HEIGHT * 2));
 }
 
-/* A horizontal plane `drop` units below the eye. Both planes use one
- * coefficient table; only the per-dot step and the start row differ. */
-static sat_vdp2_rotation_params_t plane(int drop) {
-    sat_vdp2_rotation_params_t params = {0};
-    params.yst = (HORIZON + drop) * ONE;
-    params.dx = (((drop * ONE + FOCAL / 2) / FOCAL) + 32) & ~63;
-    params.xst = WIDTH / 2 * (ONE - params.dx);
-    params.matrix[0] = cosine;
-    params.matrix[1] = sine;
-    params.matrix[3] = -sine;
-    params.matrix[4] = cosine;
-    params.px = params.cx = WIDTH / 2;
-    params.py = params.cy = HORIZON;
-    params.mx = (FLOOR_SIZE / 2 - WIDTH / 2) * ONE +
-                (int)(((int64_t)(eye_x - CENTER * ONE) * FLOOR_SCALE) >> 16);
-    params.my = (FLOOR_SIZE / 2 - HORIZON) * ONE +
-                (int)(((int64_t)(eye_z - CENTER * ONE) * FLOOR_SCALE) >> 16);
-    params.kx = params.ky = ONE;
-    params.coefficient_address = COEFFICIENTS;
-    params.coefficient_step = ONE;
-    return params;
-}
-
 static void set_view(uint16_t angle) {
+    view_angle = angle;
     sine = sat_sin16((sat_angle16_t)angle);
     cosine = sat_cos16((sat_angle16_t)angle);
     eye_x = CENTER * ONE - sine * RADIUS;
     eye_z = CENTER * ONE - cosine * RADIUS;
 }
 
+/* The floor `height` units up for the current view; both use one coefficient
+ * table. The floor bitmap has world (CENTER, CENTER) at its centre and its rows
+ * run toward +z. This scene looks along +z, the library's camera along -z: z
+ * and the yaw are negated. */
+static sat_vdp2_rotation_params_t plane(int height, uint32_t* table) {
+    const sat_vdp2_floor_t floor = {
+        .width = WIDTH, .height = HEIGHT, .plane_y = height * ONE, .density = FLOOR_SCALE,
+        .origin_x = FLOOR_SIZE / 2 * ONE, .origin_y = FLOOR_SIZE / 2 * ONE,
+        .axes = {ONE, 0, 0, -ONE},
+    };
+    const sat_vdp2_yaw_camera_t camera = {
+        .eye = {eye_x - CENTER * ONE, EYE_HEIGHT * ONE, CENTER * ONE - eye_z},
+        .yaw = (sat_angle16_t)(0u - view_angle), .horizon = HORIZON, .focal = FOCAL,
+    };
+    sat_vdp2_rotation_params_t params;
+    sat_example_must(sat_vdp2_floor_from_yaw(&floor, &camera, &params, table));
+    params.coefficient_address = COEFFICIENTS;
+    return params;
+}
+
 static void publish_floors(uint32_t table) {
-    const sat_vdp2_rotation_params_t terrace = plane(EYE_HEIGHT - RISE);
-    const sat_vdp2_rotation_params_t court = plane(EYE_HEIGHT);
+    const sat_vdp2_rotation_params_t terrace = plane(RISE, 0);
+    const sat_vdp2_rotation_params_t court = plane(0, 0);
     sat_example_must(sat_vdp2_rotation_write_params(table, &terrace, &court));
 }
 
@@ -694,11 +724,6 @@ static void init_scene(void) {
     sat_example_must(sat_vdp2_palette_upload(floor_palette,
                                              sizeof(floor_palette) / sizeof(floor_palette[0]), 0));
     sat_example_must(sat_vdp2_palette_upload(wall_palette, 256, 256));
-    for (int y = 0; y < HEIGHT; ++y) {
-        coefficients[y] = y <= HORIZON
-            ? sat_vdp2_rotation_coefficient(0, 1)
-            : sat_vdp2_rotation_coefficient((FOCAL * FLOOR_SCALE) / (y - HORIZON), 0);
-    }
     sat_vdp2_rotation_bitmap_config_default(&floor);
     floor.priority = 2;
     floor.color_mode = SAT_VDP2_COLOR_MODE_16;
@@ -710,9 +735,10 @@ static void init_scene(void) {
     floor.coefficients_a.enabled = 1;
     floor.coefficients_b.enabled = 1;
     sat_example_must(sat_vdp2_rotation_bitmap_configure(&floor));
-    sat_example_must(sat_vdp2_rotation_write_coefficients(COEFFICIENTS, coefficients, HEIGHT));
 
     set_view(0);
+    (void)plane(0, coefficients);
+    sat_example_must(sat_vdp2_rotation_write_coefficients(COEFFICIENTS, coefficients, HEIGHT));
     publish_floors(PARAMS0);
     make_picture(PICTURE0, WINDOW0);
     sat_example_must(sat_vdp2_window_set_line_table(0, WINDOW0, 0, HEIGHT - 1));

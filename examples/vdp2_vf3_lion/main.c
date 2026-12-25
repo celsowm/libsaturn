@@ -22,7 +22,7 @@
 #include "saturn/time.h"
 #include "saturn/vdp2_compose.h"
 #include "saturn/vdp2_layers.h"
-#include "saturn/vdp2_rotation_coefficients.h"
+#include "saturn/vdp2_floor.h"
 #include "example_util.h"
 
 typedef struct {
@@ -598,32 +598,31 @@ static void make_picture(uint32_t picture, uint32_t window_table) {
 }
 
 /* `value` scaled by 64ths. */
-static int32_t part(int32_t value, int scale) { return (int32_t)(((int64_t)value * scale) >> 6); }
-
-/* A horizontal plane `drop` eighths of a unit below the eye. Both planes use one
- * coefficient table; the per-dot step, the start row and the map differ. The
- * floor picture holds the lower floor in rows 0-239, x across and z down, and
- * the platform top in rows 240-511, z across and x down (convert.py). */
-static sat_vdp2_rotation_params_t plane(int drop, int platform, uint32_t table) {
-    enum { LOWER_Z = 30, TOP_Z = 192, TOP_X = 102, LOWER_ROW = 120, TOP_ROW = 376 };
-    const int32_t at_x = (int32_t)(((int64_t)eye_x * FLOOR_SCALE) >> 16);
-    const int32_t at_z = (int32_t)(((int64_t)eye_z * FLOOR_SCALE) >> 16);
-    sat_vdp2_rotation_params_t params = {0};
-    params.yst = HORIZON * ONE + drop * (ONE / 8);
-    params.dx = (((drop * (ONE / 8) + focal / 2) / focal) + 32) & ~63;
-    params.xst = WIDTH / 2 * (ONE - params.dx);
-    params.matrix[0] = platform ? part(-sine, TOP_Z) : cosine;
-    params.matrix[1] = platform ? part(cosine, TOP_Z) : sine;
-    params.matrix[3] = platform ? part(cosine, TOP_X) : part(-sine, LOWER_Z);
-    params.matrix[4] = platform ? part(sine, TOP_X) : part(cosine, LOWER_Z);
-    params.px = params.cx = WIDTH / 2;
-    params.py = params.cy = HORIZON;
-    params.mx = (FLOOR_SIZE / 2 - WIDTH / 2) * ONE + (platform ? part(at_z, TOP_Z) : at_x);
-    params.my = ((platform ? TOP_ROW : LOWER_ROW) - HORIZON) * ONE +
-                (platform ? part(at_x, TOP_X) : part(at_z, LOWER_Z));
-    params.kx = params.ky = ONE;
+/* One of the two floors for the current view and zoom. Their pictures are not
+ * drawn to one scale: the lower one has 30/64 of the dots along z, the deck's
+ * is turned a quarter, with 3 times the dots along z and 102/64 along x. The
+ * stage looks along +z, the library's camera along -z: z and the yaw are
+ * negated. Heights are in eighths of a unit. */
+static sat_vdp2_rotation_params_t plane(int platform, uint32_t table, uint32_t* coefficient_table) {
+    enum { LOWER_ROW = 120, TOP_ROW = 376 };
+    static const sat_vdp2_floor_t lower = {
+        .width = WIDTH, .height = HEIGHT, .density = FLOOR_SCALE,
+        .origin_x = FLOOR_SIZE / 2 * ONE, .origin_y = LOWER_ROW * ONE,
+        .axes = {ONE, 0, 0, -30 * (ONE / 64)},
+    };
+    static const sat_vdp2_floor_t deck = {
+        .width = WIDTH, .height = HEIGHT, .plane_y = STAGE_TOP_HEIGHT * (ONE / 8), .density = FLOOR_SCALE,
+        .origin_x = FLOOR_SIZE / 2 * ONE, .origin_y = TOP_ROW * ONE,
+        .axes = {0, -3 * ONE, 102 * (ONE / 64), 0},
+    };
+    const sat_vdp2_yaw_camera_t camera = {
+        .eye = {eye_x, EYE_HEIGHT * (ONE / 8), -eye_z},
+        .yaw = (sat_angle16_t)(0u - view_angle), .horizon = HORIZON, .focal = (uint16_t)focal,
+    };
+    sat_vdp2_rotation_params_t params;
+    sat_example_must(sat_vdp2_floor_from_yaw(platform ? &deck : &lower, &camera, &params, coefficient_table));
     params.coefficient_address = table;
-    params.coefficient_step = ONE;
+    params.xst += params.dx / 2;          /* the middle of each dot, see write_coefficients() */
     return params;
 }
 
@@ -637,15 +636,17 @@ static void set_view(uint16_t angle) {
 
 /* The floor scale of each line for the current zoom. Each picture has its own
  * table, so the one on screen never changes under it. */
+/* The coefficient table depends on the zoom, not on the plane or the angle. */
 static void write_coefficients(unsigned picture) {
     static int written[2];
     if (written[picture] == focal) return;
     written[picture] = focal;
-    for (int y = 0; y < HEIGHT; ++y) {
-        /* Next to the horizon the scale does not fit an entry. */
-        const int32_t scale = y > HORIZON ? focal * FLOOR_SCALE / (y - HORIZON) : INT32_MAX;
-        coefficients[y] = scale < 0x7F0000 ? sat_vdp2_rotation_coefficient(scale, 0)
-                                           : sat_vdp2_rotation_coefficient(0, 1);
+    (void)plane(0, 0, coefficients);
+    /* The library looks down the top of each line, but the canvas fills a dot
+     * when its middle is inside a shape. Look down the middle here too, or the
+     * floor shows half a line past the far edge of a carpet: black dashes. */
+    for (int y = HORIZON + 1; y < HEIGHT; ++y) {
+        if (!(coefficients[y] >> 31)) coefficients[y] = ((uint32_t)focal << 17) / (uint32_t)(2 * (y - HORIZON) + 1);
     }
     sat_example_must(sat_vdp2_rotation_write_coefficients(
         picture ? COEFFICIENTS1 : COEFFICIENTS0, coefficients, HEIGHT));
@@ -653,8 +654,8 @@ static void write_coefficients(unsigned picture) {
 
 static void publish_floors(unsigned picture) {
     const uint32_t table = picture ? COEFFICIENTS1 : COEFFICIENTS0;
-    const sat_vdp2_rotation_params_t deck = plane(EYE_HEIGHT - STAGE_TOP_HEIGHT, 1, table);
-    const sat_vdp2_rotation_params_t lower = plane(EYE_HEIGHT, 0, table);
+    const sat_vdp2_rotation_params_t deck = plane(1, table, 0);
+    const sat_vdp2_rotation_params_t lower = plane(0, table, 0);
     sat_example_must(sat_vdp2_rotation_write_params(picture ? PARAMS1 : PARAMS0, &deck, &lower));
 }
 

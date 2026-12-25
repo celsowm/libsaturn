@@ -12,6 +12,8 @@ stage and its textures are original; the textures are generated at boot.
   column, so there is no division per dot.
 - The Master draws the left half and the Slave the right, through
   `sat_parallel_for`. Without a Slave the Master draws both.
+- Polygons, walls and whole blocks (court sides, flights, posts, steps) beside
+  a CPU's half are skipped before any division.
 
 - Each texture has three half-size averaged copies, picked per column, so thin
   lines fade with distance instead of flickering.
@@ -29,6 +31,10 @@ Both CPUs drawing, NTSC. Two fields (200%) is the limit for 30 per second.
 |---|---|---|---|
 | Mednafen | 30 | 2 fields | 157% and 163% of a field (two samples) |
 | Ymir | 30 | 2 fields | 130% of a field (one sample) |
+
+The table predates the off-screen skip. That change left the drawing identical
+(compared on a PC at 4096 angles) and cut the mean drawing time over an orbit by
+11% in Ymir; the demo was already at its limit of 30 redraws per second.
 
 With the CPU copying the picture instead of DMA, Mednafen gave 23 per second
 with gaps of 3 fields. Real hardware has not been run.
