@@ -11,6 +11,7 @@ The version is defined once, in the `VERSION` file.
 
 ### Added
 
+- `sat_mat4_reflection` builds a world-space reflection across a plane for mirrors and reflected models.
 - `sat_vdp2_floor_from_yaw`: RBG0 floor or ceiling for a level camera that only turns, with its horizon on any line.
   The coefficient table depends on the focal length, the horizon and the side, so planes can share it. The
   `vdp2_arena`, `vdp2_terraces` and `vdp2_vf3_lion` examples use it instead of their own copies of the math.
@@ -20,6 +21,7 @@ The version is defined once, in the `VERSION` file.
 
 ### Fixed
 
+- Tiled indexed quads fill clipped cells with their supplied colours when opaque coverage or high-speed shrink is enabled. Panels wholly outside the viewport skip subdivision.
 - `vdp2_arena` example: a wall still on screen could be skipped, leaving a black hole in a corner. It also draws
   with both SH-2s and skips off-screen blocks now.
 - `vdp2_terraces` example: polygons, walls and blocks beside a CPU's half are

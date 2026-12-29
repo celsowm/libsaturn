@@ -117,6 +117,15 @@ extern "C" sat_result_t sat_mat4_rotate_z(sat_mat4_t* out, sat_fx16_t degrees) {
     return SAT_OK;
 }
 
+extern "C" sat_result_t sat_mat4_reflection(
+    sat_mat4_t* out, const sat_vec3_t* point, const sat_vec3_t* normal
+) {
+    if (out == nullptr || point == nullptr || normal == nullptr) {
+        return SAT_ERR_INVALID_ARG;
+    }
+    return mat4_reflection(out->m, *point, *normal);
+}
+
 extern "C" sat_result_t sat_mat4_look_at(
     sat_mat4_t* out,
     const sat_vec3_t* eye,

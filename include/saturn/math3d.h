@@ -92,6 +92,14 @@ sat_result_t sat_mat4_rotate_x(sat_mat4_t* out, sat_fx16_t degrees);
 sat_result_t sat_mat4_rotate_y(sat_mat4_t* out, sat_fx16_t degrees);
 sat_result_t sat_mat4_rotate_z(sat_mat4_t* out, sat_fx16_t degrees);
 
+/* Reflect world positions about the plane through point with unit normal.
+ * Multiply this matrix on the left of a model-to-world transform. The
+ * reflection reverses winding, so reverse face indices for back-face culling.
+ * A non-unit normal (length error above 4 raw Q16.16 units) or an out-of-range
+ * translation returns SAT_ERR_INVALID_ARG without changing out. */
+sat_result_t sat_mat4_reflection(sat_mat4_t* out, const sat_vec3_t* point,
+                                  const sat_vec3_t* normal);
+
 /* Right-handed view matrix (camera looks down -Z). */
 sat_result_t sat_mat4_look_at(
     sat_mat4_t* out,

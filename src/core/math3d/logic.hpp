@@ -426,6 +426,35 @@ inline void mat4_rotate_z(sat_fx16_t* m, sat_fx16_t degrees) {
  *   f = normalize(center - eye), s = normalize(f x up), u = s x f
  * The view matrix maps world space into camera space with the camera looking
  * down -Z. */
+inline sat_result_t mat4_reflection(sat_fx16_t* out, const sat_vec3_t& point,
+                                    const sat_vec3_t& normal) {
+    const sat_fx16_t n[] = {normal.x, normal.y, normal.z};
+    for (const sat_fx16_t component : n) {
+        if (component < -SAT_FX16_ONE - 4 || component > SAT_FX16_ONE + 4)
+            return SAT_ERR_INVALID_ARG;
+    }
+    if (fx_abs(vec3_length(normal) - SAT_FX16_ONE) > 4)
+        return SAT_ERR_INVALID_ARG;
+
+    // Reflect p as p - 2n(n·p) + 2n(n·point). Keep the offset wide
+    // until the final shift so a distant plane cannot wrap the translation.
+    const int64_t offset = static_cast<int64_t>(normal.x) * point.x
+                         + static_cast<int64_t>(normal.y) * point.y
+                         + static_cast<int64_t>(normal.z) * point.z;
+    sat_fx16_t matrix[16];
+    mat4_identity(matrix);
+    for (int row = 0; row < 3; ++row) {
+        const int64_t translation = (offset * n[row]) >> 31;
+        if (translation < INT32_MIN || translation > INT32_MAX)
+            return SAT_ERR_INVALID_ARG;
+        matrix[row * 4 + 3] = static_cast<sat_fx16_t>(translation);
+        for (int col = 0; col < 3; ++col)
+            matrix[row * 4 + col] -= fx_mul(2 * n[row], n[col]);
+    }
+    for (int i = 0; i < 16; ++i) out[i] = matrix[i];
+    return SAT_OK;
+}
+
 inline void mat4_look_at(
     sat_fx16_t* m,
     sat_fx16_t ex, sat_fx16_t ey, sat_fx16_t ez,

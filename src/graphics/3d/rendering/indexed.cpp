@@ -59,6 +59,24 @@ SideVertex side_vertex(const sat_indexed_solid_render3d_t* p,const sat_vec3_t& v
     return SideVertex{v,clip.x,clip.y,clip.w};
 }
 
+/* Test the original quad in homogeneous space, including corners behind
+ * the eye. An edge crossing the near plane may still reach the screen.
+ * Leave a small margin for fixed-point projection and sprite edges. */
+bool outside_screen(const sat_indexed_solid_render3d_t* p,const sat_quad3_t& quad) {
+    const auto& cfg=saturn::core::g_state.config;
+    if(!saturn::core::g_state.initialized || cfg.width!=p->width || cfg.height!=p->height)
+        return false;
+    unsigned common=15u;
+    for(const auto& corner:quad.v) {
+        const SideVertex v=side_vertex(p,corner);
+        const int64_t limit=static_cast<int64_t>(v.w)+(v.w>0 ? v.w>>6 : 0);
+        common &= (v.x < -limit ? 1u : 0u) | (v.x > limit ? 2u : 0u) |
+                  (v.y < -limit ? 4u : 0u) | (v.y > limit ? 8u : 0u);
+        if(!common) return false;
+    }
+    return true;
+}
+
 /* Signed distance of a vertex inside plane `k` (>= 0 inside), in w units. */
 inline __attribute__((always_inline))
 int64_t side_distance(const sat_indexed_solid_render3d_t* p,const SideVertex& v,uint8_t k) {
@@ -814,13 +832,17 @@ extern "C" sat_result_t sat_draw_indexed_tiled_quad3(
         if(out_submitted!=nullptr) *out_submitted=1u;
         return SAT_OK;
     }
+    if(outside_screen(params,*quad)) return SAT_OK;
 
     /* UV regions correspond to these exact subdivision quads. Caller
      * must supply a planar affine surface for the intended texel mapping.
      * The 2x2 tiles[] keep their original midpoint split. */
     const uint8_t n=regions->grid==0u ? 2u : regions->grid;
+    /* Opaque coverage and high-speed shrink do not change a solid fill.
+     * A mesh or a colour calculation slot would change its appearance. */
     const bool fill=regions->cell_rgb555!=nullptr &&
-                    params->color_calc_slot==SAT_INDEXED_SOLID_OPAQUE && params->sprite_flags==0u;
+                    params->color_calc_slot==SAT_INDEXED_SOLID_OPAQUE &&
+                    (params->sprite_flags & SAT_SPRITE_FLAG_MESH)==0u;
     const sat_vec3_t ab=tile_midpoint(quad->v[0],quad->v[1]);
     const sat_vec3_t bc=tile_midpoint(quad->v[1],quad->v[2]);
     const sat_vec3_t cd=tile_midpoint(quad->v[2],quad->v[3]);

@@ -667,6 +667,18 @@ static void grid_texture_keeps_every_uncut_cell_and_fills_the_cut_one() {
     EQ(g_polygons,1);
     EQ(g_polygon_color,0x8000u);  /* cell 0's colour */
 
+    reset();
+    sat_indexed_solid_render3d_t opaque=render();
+    opaque.sprite_flags=SAT_SPRITE_FLAG_OPAQUE|SAT_SPRITE_FLAG_HIGH_SPEED_SHRINK;
+    EQ(sat_draw_indexed_tiled_quad3(&q,&opaque,&regions,&submitted),SAT_OK);
+    EQ(submitted,15u);
+    EQ(g_polygons,1);
+    EQ(g_polygon_color,0x8000u);
+    reset();
+    opaque.sprite_flags|=SAT_SPRITE_FLAG_MESH;
+    EQ(sat_draw_indexed_tiled_quad3(&q,&opaque,&regions,&submitted),SAT_OK);
+    EQ(g_polygons,0);
+
     /* Translucent faces never fill: an RGB polygon has no colour-calc slot. */
     reset();
     sat_indexed_solid_render3d_t faded=render();
@@ -709,6 +721,27 @@ static void grid_texture_projects_shared_corners_once() {
         EQ(g_srca[drawn],(uint16_t)(300u+cell));
         for(int k=0;k<4;++k){EQ(g_sprite_x[drawn][k],expected.x[k]);EQ(g_sprite_y[drawn][k],expected.y[k]);}
     }
+    saturn::core::g_state=saturn::core::RuntimeState{};
+}
+static void tiled_grid_skips_offscreen_panels_before_splitting() {
+    sat_mat4_t perspective={};
+    perspective.m[0]=SAT_FX16_ONE;perspective.m[5]=SAT_FX16_ONE;perspective.m[14]=SAT_FX16_ONE;
+    sat_indexed_solid_render3d_t p=render();
+    p.view_proj=&perspective;
+    sat_indexed_tiled_quad3_t regions=grid_regions();
+    regions.cell_rgb555=g_grid_colours;
+    saturn::core::g_state.initialized=true;
+    saturn::core::g_state.config.width=p.width;
+    saturn::core::g_state.config.height=p.height;
+    reset();
+    sat_quad3_t q=quad(20,12);
+    q.v[0].z=q.v[3].z=FX(7);
+    uint8_t submitted=99u;
+    EQ(sat_draw_indexed_tiled_quad3(&q,&p,&regions,&submitted),SAT_OK);
+    EQ(submitted,0u);
+    EQ(g_near_calls,0);
+    EQ(g_polygons,0);
+    EQ(g_opaque,0);
     saturn::core::g_state=saturn::core::RuntimeState{};
 }
 static void tiled_quadrants_fill_a_cut_quadrant_with_its_colour() {
@@ -1056,6 +1089,7 @@ int main() {
     grid_upload_splits_cells_and_averages_colour();
     grid_texture_keeps_every_uncut_cell_and_fills_the_cut_one();
     grid_texture_projects_shared_corners_once();
+    tiled_grid_skips_offscreen_panels_before_splitting();
     tiled_quadrants_fill_a_cut_quadrant_with_its_colour();
     grid_texture_rejects_bad_descriptors();
     direct_draws_queue_into_an_open_capture();

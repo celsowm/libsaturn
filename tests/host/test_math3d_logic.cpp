@@ -364,7 +364,40 @@ static void whole_degree_tables_match_the_approximation() {
     assert(sat_sin_deg_whole(INT32_MIN) == sat_sin_deg((INT32_MIN % 360) * SAT_FX16_ONE));
 }
 
+TEST(mat4_reflection_planes) {
+    const sat_vec3_t point = {SAT_FX16(3), SAT_FX16(4), 0};
+    const sat_vec3_t wall = {SAT_FX16_ONE, 0, 0};
+    const sat_vec3_t ceiling = {0, -SAT_FX16_ONE, 0};
+    const sat_vec4_t position = {SAT_FX16(1), SAT_FX16(2), SAT_FX16(5), SAT_FX16_ONE};
+    sat_vec4_t reflected;
+    sat_mat4_t matrix;
+    ASSERT_EQ(sat_mat4_reflection(&matrix, &point, &wall), SAT_OK);
+    ASSERT_EQ(sat_mat4_transform_vec4(&matrix, &position, &reflected), SAT_OK);
+    ASSERT_EQ(reflected.x, SAT_FX16(5));
+    ASSERT_EQ(reflected.y, position.y);
+    ASSERT_EQ(reflected.z, position.z);
+    ASSERT_EQ(sat_mat4_reflection(&matrix, &point, &ceiling), SAT_OK);
+    ASSERT_EQ(sat_mat4_transform_vec4(&matrix, &position, &reflected), SAT_OK);
+    ASSERT_EQ(reflected.y, SAT_FX16(6));
+    const sat_vec3_t diagonal = {46341, 46341, 0};
+    ASSERT_EQ(sat_mat4_reflection(&matrix, &point, &diagonal), SAT_OK);
+    ASSERT_EQ(sat_mat4_transform_vec4(&matrix, &position, &reflected), SAT_OK);
+    ASSERT_NEAR(reflected.x, SAT_FX16(5), 16);
+    ASSERT_NEAR(reflected.y, SAT_FX16(6), 16);
+    ASSERT_EQ(sat_mat4_transform_vec4(&matrix, &reflected, &reflected), SAT_OK);
+    ASSERT_NEAR(reflected.x, position.x, 32);
+    ASSERT_NEAR(reflected.y, position.y, 32);
+    const sat_vec3_t zero = {};
+    const sat_vec3_t far = {INT32_MAX, 0, 0};
+    ASSERT_EQ(sat_mat4_reflection(&matrix, &point, &zero), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(sat_mat4_reflection(&matrix, &far, &wall), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(sat_mat4_reflection(&matrix, &point, nullptr), SAT_ERR_INVALID_ARG);
+    ASSERT_EQ(matrix.m[10], SAT_FX16_ONE);
+    ASSERT_NEAR(matrix.m[3], SAT_FX16(7), 16);
+}
+
 int main() {
+    mat4_reflection_planes();
     whole_degree_tables_match_the_approximation();
     vec3_cross_scaled_matches_wide_reference();
     fx_mul_and_div_roundtrip();
@@ -391,6 +424,6 @@ int main() {
     fx16_abs_negates_only_negative_values();
     core_helpers_isqrt_triangle_fx16_fourcc();
 
-    printf("PASS: test_math3d_logic.cpp (%d tests)\n", 24);
+    printf("PASS: test_math3d_logic.cpp (%d tests)\n", 25);
     return 0;
 }
