@@ -9,6 +9,35 @@ The version is defined once, in the `VERSION` file.
 
 ## [Unreleased]
 
+### Added
+
+- `sat_vdp2_floor_from_yaw`: RBG0 floor or ceiling for a level camera that only turns, with its horizon on any line.
+  The coefficient table depends on the focal length, the horizon and the side, so planes can share it. The
+  `vdp2_arena`, `vdp2_terraces` and `vdp2_vf3_lion` examples use it instead of their own copies of the math.
+- `sat_vdp2_floor_t::axes`: an optional 2x2 from world x/z to the map, for a map drawn turned, mirrored or stretched.
+  Honoured by `sat_vdp2_floor_from_view` too; all zero is the identity. Code that fills the struct member by member
+  must zero it first.
+
+### Fixed
+
+- `vdp2_arena` example: a wall still on screen could be skipped, leaving a black hole in a corner. It also draws
+  with both SH-2s and skips off-screen blocks now.
+- `vdp2_terraces` example: polygons, walls and blocks beside a CPU's half are
+  skipped, with the same picture and less drawing time.
+- `vdp2_vf3_lion` example: the visibility table is computed at twice the
+  resolution, so far fewer one-dot seams show. Run `convert.py` again.
+- `vdp2_vf3_lion` example: no more black dashes along the far edge of the
+  carpets. The floor is sampled in the middle of each screen line, as the
+  canvas is, and the floor picture has carpet or marble where it had black.
+- 448-line (double-interlace) modes: each draw now gets its field at VBlank-OUT instead of VBlank-IN, so line pairs
+  are no longer swapped on emulators that toggle `TVSTAT.ODD` later in VBlank, and a list still drawing keeps its
+  lines. VDP2 state held for the VDP1 swap is now committed with the list it belongs to in these modes. Checked on
+  Ymir and Mednafen, not on hardware.
+- RBG0 in cell format with parameter set B on screen (`SAT_VDP2_ROTATION_PARAMETER_B`, coefficient or window mode) now
+  writes `map_b` to the VDP2, measured in RBG0's own page size. Before, set B's map was only written with RBG1 on.
+- `sat_vdp1_set_swap_commits_vdp2`: a line window's next table (`sat_vdp2_window_set_line_table`) also waits for the
+  swap.
+
 ## [0.2.0] - 2026-12-13
 
 ### Release highlights

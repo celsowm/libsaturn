@@ -193,10 +193,13 @@ set(LIBSATURN_PHYSICS_SOURCES
     src/physics/2d/path2.cpp
     src/physics/2d/follow_camera2d.cpp
     src/physics/3d/collision.cpp
+    src/physics/3d/obb.cpp
     src/physics/3d/sweep.cpp
     src/physics/3d/sweep_full.cpp
     src/physics/3d/transform.cpp
     src/physics/3d/world.cpp
+    src/physics/3d/rigidbody.cpp
+    src/physics/3d/sphere_ccd.cpp
     src/physics/3d/water_sim.cpp
     src/physics/3d/water_regions.cpp
     src/physics/3d/water_volume.cpp

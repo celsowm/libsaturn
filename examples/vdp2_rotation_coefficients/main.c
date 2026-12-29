@@ -28,8 +28,8 @@
  * kinds that only live inside claimed banks.
  *
  * The illegal combinations are demonstrated and recorded in
- * g_rotation_coefficients: the window parameter mode (RPMD 3, not modeled)
- * is refused by both configure and set_parameter_mode, and a parameter
+ * g_rotation_coefficients: a parameter mode past the last one (RPMD 4) is
+ * refused by both configure and set_parameter_mode, and a parameter
  * region whose byte address has bit 7 set (RPTA bit 6 is ignored, fixed to
  * 0 for A) is refused by write_params before anything is written.
  *
@@ -79,8 +79,8 @@ typedef struct rotation_coefficients_results {
     uint32_t state_ran;             /* a bit per scene that ran */
     uint32_t parameter_mode;        /* RPMD the manager holds now */
     uint32_t coefficient_mode_a;    /* A's contract mode: 0 kx/ky, 3 Xp */
-    uint32_t refused_set_window;    /* set_parameter_mode(3) */
-    uint32_t refused_configure_window;  /* configure with mode 3 */
+    uint32_t refused_set_window;    /* set_parameter_mode(4) */
+    uint32_t refused_configure_window;  /* configure with mode 4 */
     uint32_t refused_region_bit7;   /* write_params into 0x40080 */
     uint32_t transition_result[STATES];  /* the call that entered each scene */
     uint32_t params_writes;         /* write_params calls (one per frame) */
@@ -429,11 +429,11 @@ int main(void) {
 
     /* The illegal combinations, recorded for the harness. */
     g_rotation_coefficients.refused_set_window =
-        sat_vdp2_rotation_set_parameter_mode(3u);
+        sat_vdp2_rotation_set_parameter_mode(4u);
     {
         sat_vdp2_rotation_config_t window_cfg;
         sat_vdp2_rotation_config_default(&window_cfg);
-        window_cfg.parameter_mode = 3u;
+        window_cfg.parameter_mode = 4u;
         window_cfg.name_bank_mask = SAT_VDP2_BANK_A0;
         window_cfg.char_bank_mask = SAT_VDP2_BANK_A1;
         window_cfg.table_address = REGION0;

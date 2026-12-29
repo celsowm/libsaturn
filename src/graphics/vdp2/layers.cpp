@@ -410,7 +410,7 @@ extern "C" sat_result_t sat_vdp2_rotation_set_priority(uint8_t priority) {
 
 extern "C" sat_result_t sat_vdp2_rotation_set_parameter_mode(uint8_t mode) {
     SAT_TRY(saturn::core::require_initialized());
-    if (mode > SAT_VDP2_ROTATION_PARAMETER_COEFFICIENT) return SAT_ERR_INVALID_ARG;
+    if (mode > SAT_VDP2_ROTATION_PARAMETER_WINDOW) return SAT_ERR_INVALID_ARG;
     rot::Layer current{};
     if (!hal::rot_layer(&current)) return SAT_ERR_NOT_FOUND;
     current.parameter_mode = mode;

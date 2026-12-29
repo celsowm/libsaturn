@@ -90,6 +90,15 @@ sat_result_t sat_vdp2_screen_window_set(const sat_vdp2_screen_window_t* config);
 /* Back to no window on that screen. */
 sat_result_t sat_vdp2_screen_window_clear(sat_vdp2_screen_t screen);
 
+/* Which dots of RBG0 show rotation image B while its parameter mode is
+ * SAT_VDP2_ROTATION_PARAMETER_WINDOW: B inside the area given here, A
+ * elsewhere. w0 and w1 are sat_vdp2_window_area_t (where B is drawn) and the
+ * windows used must have been defined; logic_and 1 asks for both areas, 0
+ * for either. Both off draws A everywhere. Takes effect at once, like
+ * sat_vdp2_screen_window_set, and is replayed by
+ * sat_vdp2_layers_commit(); sat_vdp2_window_clear() drops the reference. */
+sat_result_t sat_vdp2_rotation_window_set(uint8_t w0, uint8_t w1, uint8_t logic_and);
+
 /* Mosaic: every screen with it enabled shows the top-left dot of each
  * width x height block (1..16). The size is shared by all screens. NBG0 and
  * NBG1 lose vertical cell scroll while mosaic is on: enabling it on such a

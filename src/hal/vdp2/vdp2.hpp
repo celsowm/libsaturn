@@ -136,6 +136,11 @@ uint16_t last_rbg0_bmpnb_written();
 uint16_t last_rbg0_plsz_written();
 void commit_rbg0_config();
 void commit_layers();
+/* While on, the setters leave NBG scroll and zoom, SCRCTL and the line-scroll,
+ * vertical-cell-scroll and live RBG0 table addresses to commit_layers(), even
+ * inside a VBlank. Turning it off writes nothing: what is pending still waits
+ * for the next commit_layers(). */
+void defer_nbg_scroll(bool enable);
 void set_rbg0_param_mode(RBG0ParamMode mode);
 void set_rbg0_screen_over(uint8_t mode);
 void set_rbg0_rotation_read_control(uint16_t rprctl);
@@ -254,6 +259,7 @@ bool set_window(uint8_t index, const compose::Window& window);
 void clear_window(uint8_t index);
 bool window_in_use(uint8_t index);
 bool set_screen_window(uint8_t screen, const compose::ScreenWindow& config);
+bool set_rotation_window(const compose::ScreenWindow& config);
 bool set_mosaic(uint8_t width, uint8_t height, uint8_t screen_mask);
 bool mosaic_blocks_vcs(uint8_t layer);
 /* Screen 0-3 NBG0-NBG3, 4 RBG0, 5 line colour screen, 6 back screen (ratio only). */

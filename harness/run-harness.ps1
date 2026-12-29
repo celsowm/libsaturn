@@ -141,7 +141,7 @@ $slaveResetEntry = $null
 if ($BootMode -eq 'injection' -and ($normalizedExample -eq 'dual_sh2' -or $normalizedExample -eq 'parallel_runtime' -or
     $normalizedExample -eq 'skybridge_3d' -or $normalizedExample -eq 'dino_demo' -or
     $normalizedExample -eq 'parallel_sched_demo' -or
-    $normalizedExample -eq 'city_walk')) {
+    $normalizedExample -eq 'city_walk' -or $normalizedExample -eq 'vdp2_vf3_lion')) {
     $elfPath = Join-Path $RepoRoot ("build\examples\{0}.elf" -f $safeName)
     if (-not (Test-Path $elfPath)) {
         throw "Expected $elfPath to resolve _saturn_slave_entry for the Ymir dual-SH2 handoff."

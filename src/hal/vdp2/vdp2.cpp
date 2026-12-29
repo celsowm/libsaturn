@@ -124,6 +124,7 @@ bool g_compose_used = false;
 compose::Window g_window[2];
 bool g_window_on[2];
 compose::ScreenWindow g_screen_window[compose::kScreenCount];
+compose::ScreenWindow g_rotation_window;   /* where RBG0 draws image B (RPMD 3) */
 uint8_t g_mosaic_w = 1u;
 uint8_t g_mosaic_h = 1u;
 uint8_t g_mosaic_mask = 0u;
@@ -455,6 +456,7 @@ void reset_color_ops() {
     g_compose_used = false;
     for (bool& on : g_window_on) on = false;
     for (compose::ScreenWindow& s : g_screen_window) s = compose::ScreenWindow{};
+    g_rotation_window = compose::ScreenWindow{};
     g_mosaic_w = g_mosaic_h = 1u;
     g_mosaic_mask = 0u;
     g_cc_layer_bits = 0u;
@@ -1184,6 +1186,7 @@ bool g_nbg_used[nbg::kLayerCount];
 NbgScroll g_nbg_scroll[nbg::kLayerCount];
 nbg::Plan g_nbg_plan;
 bool g_nbg_active = false;
+bool g_defer_nbg_scroll = false;
 /* RBG0 in cell format: once used, the manager owns its registers (a released
  * layer writes zeros into them once). g_rot_table_live: RPTA already points at
  * the table, so later table switches wait for the VBlank. */
@@ -1248,10 +1251,19 @@ void rot_write_all(bool may_write_table) {
         merge_reg(0x0F8u, 0x0007u, 0u);
         g_rbg1_takeover_live = false;
     }
+    if (r.b_map && !g_rot.rbg1.enabled) {
+        /* RBG0 alone, showing parameter set B on some dots: the same map
+         * registers, none of the ones RBG1 shares with NBG0. */
+        merge_reg(kOffPlsz, 0xF000u, r.plsz_b);
+        merge_reg(0x03Eu, 0x0070u, r.mpofr_b);
+        for (uint32_t i = 0u; i < 8u; ++i) set_reg(0x060u + 2u * i, r.mp_b[i]);
+        set_reg(0x0BAu, r.ovpnrb);
+    }
     if (g_rot.bitmap) {
         /* Bitmap format: the palette number and the picture's base for both
          * parameter sets. RBG1 never coexists with it, so RBMP is free. */
         merge_reg(0x02Eu, 0x0007u, r.bmpnb);
+        merge_reg(kOffPlsz, 0xF000u, r.plsz_b);
         merge_reg(0x03Eu, 0x0070u, r.mpofr_b);
     }
     /* The region address and both coefficient offsets switch tables: during
@@ -1269,9 +1281,12 @@ void rot_write_all(bool may_write_table) {
  * the replay, or by a setter that happens to run in VBlank): a write during the picture applies
  * from the current scanline, so the layer was drawn torn, its lower part already at the next
  * frame's position (and a write to SCYN2/SCYN3 even restarts that layer's vertical line counter
- * there, which Ymir models). */
+ * there, which Ymir models). With g_defer_nbg_scroll only the replay writes them, and the scroll
+ * table addresses too, so they change with the VDP1 picture. */
 void nbg_write_all(bool vblank_replay = false) {
-    const bool may_write_scroll = vblank_replay || (static_cast<uint16_t>(TVSTAT) & kTvstatVblank) != 0u;
+    const bool may_write_scroll = vblank_replay ||
+        (!g_defer_nbg_scroll && (static_cast<uint16_t>(TVSTAT) & kTvstatVblank) != 0u);
+    const bool may_write_tables = vblank_replay || !g_defer_nbg_scroll;
     nbg::Layer live[nbg::kLayerCount];
     for (uint8_t i = 0u; i < nbg::kLayerCount; ++i) {
         live[i] = g_nbg_layer[i];
@@ -1309,7 +1324,7 @@ void nbg_write_all(bool vblank_replay = false) {
     merge_reg(kOffPrinb, owned_prinb, r.prinb);
     merge_reg(0x0F8u, owned_prina, r.prina);
     merge_reg(kOffZmctl, owned_zmctl, r.zmctl);
-    merge_reg(kOffScrctl, owned_scrctl, r.scrctl);
+    if (may_write_tables) merge_reg(kOffScrctl, owned_scrctl, r.scrctl);
     for (uint8_t i = 0u; i < nbg::kLayerCount; ++i) {
         if (!g_nbg_used[i]) continue;
         set_reg(static_cast<uint32_t>(kOffPncn + 2u * i), r.pncn[i]);
@@ -1334,15 +1349,17 @@ void nbg_write_all(bool vblank_replay = false) {
         }
     }
     /* Vertical cell scroll table (shared) and each layer's line scroll table. */
-    if (r.vcsta_u != 0u || r.vcsta_l != 0u) {
-        set_reg(0x09Cu, r.vcsta_u);
-        set_reg(0x09Eu, r.vcsta_l);
-    }
-    for (uint8_t i = 0u; i < 2u; ++i) {
-        if (!g_nbg_used[i]) continue;
-        if (r.lsta_u[i] == 0u && r.lsta_l[i] == 0u) continue;
-        set_reg(static_cast<uint32_t>(0x0A0u + 4u * i), r.lsta_u[i]);
-        set_reg(static_cast<uint32_t>(0x0A2u + 4u * i), r.lsta_l[i]);
+    if (may_write_tables) {
+        if (r.vcsta_u != 0u || r.vcsta_l != 0u) {
+            set_reg(0x09Cu, r.vcsta_u);
+            set_reg(0x09Eu, r.vcsta_l);
+        }
+        for (uint8_t i = 0u; i < 2u; ++i) {
+            if (!g_nbg_used[i]) continue;
+            if (r.lsta_u[i] == 0u && r.lsta_l[i] == 0u) continue;
+            set_reg(static_cast<uint32_t>(0x0A0u + 4u * i), r.lsta_u[i]);
+            set_reg(static_cast<uint32_t>(0x0A2u + 4u * i), r.lsta_l[i]);
+        }
     }
     uint16_t bgon = static_cast<uint16_t>(r.bgon_on | r.bgon_opaque_zero);
     if (g_rot_used) {
@@ -1400,6 +1417,7 @@ void commit_compose() {
     }
     uint16_t wctl[4];
     compose::compose_wctl(g_screen_window, wctl);
+    wctl[3] = static_cast<uint16_t>(wctl[3] | compose::rotation_window_byte(g_rotation_window));
     if (g_palette_window) wctl[2] = static_cast<uint16_t>(wctl[2] | compose::kWctlcSpriteHidesWindow);
     for (uint8_t i = 0u; i < 4u; ++i) set_reg(0x0D0u + 2u * i, wctl[i]);
     set_reg(0x022u, compose::compose_mzctl(g_mosaic_w, g_mosaic_h, g_mosaic_mask));
@@ -1412,10 +1430,12 @@ void commit_compose() {
 bool set_window(uint8_t index, const compose::Window& window) {
     if (index > 1u || !compose::rect_valid(window.rect)) return false;
     if (window.line && !compose::line_table_valid(window.line_table)) return false;
+    /* A line window's next table waits for the replay with the scroll tables. */
+    const bool hold = g_defer_nbg_scroll && g_window_on[index] && g_window[index].line && window.line;
     g_window[index] = window;
     g_window_on[index] = true;
     g_compose_used = true;
-    commit_compose();
+    if (!hold) commit_compose();
     return true;
 }
 
@@ -1428,12 +1448,29 @@ void clear_window(uint8_t index) {
         if (index == 0u) s.w0 = compose::kAreaOff;
         else s.w1 = compose::kAreaOff;
     }
+    if (index == 0u) g_rotation_window.w0 = compose::kAreaOff;
+    else g_rotation_window.w1 = compose::kAreaOff;
     g_compose_used = true;
     commit_compose();
 }
 
 bool window_in_use(uint8_t index) {
     return index < 2u && g_window_on[index];
+}
+
+bool set_rotation_window(const compose::ScreenWindow& config) {
+    if (config.w0 > compose::kAreaOutside || config.w1 > compose::kAreaOutside ||
+        config.sw != compose::kAreaOff) {
+        return false;
+    }
+    if ((config.w0 != compose::kAreaOff && !g_window_on[0]) ||
+        (config.w1 != compose::kAreaOff && !g_window_on[1])) {
+        return false;
+    }
+    g_rotation_window = config;
+    g_compose_used = true;
+    commit_compose();
+    return true;
 }
 
 bool set_screen_window(uint8_t screen, const compose::ScreenWindow& config) {
@@ -1752,7 +1789,7 @@ void nbg_set_scroll(uint8_t index, uint16_t x_int, uint16_t x_frac, uint16_t y_i
     s.x_frac = static_cast<uint16_t>(x_frac & 0xFF00u);
     s.y_int = y_int;
     s.y_frac = static_cast<uint16_t>(y_frac & 0xFF00u);
-    nbg_write_all();
+    if (!g_defer_nbg_scroll) nbg_write_all();
 }
 
 void nbg_set_zoom_increment(uint8_t index, uint16_t x_int, uint16_t x_frac, uint16_t y_int,
@@ -1769,6 +1806,8 @@ void nbg_set_zoom_increment(uint8_t index, uint16_t x_int, uint16_t x_frac, uint
 uint16_t nbg_cycle_word(uint8_t i) {
     return i < 8u ? g_nbg_plan.cyc[i] : 0u;
 }
+
+void defer_nbg_scroll(bool enable) { g_defer_nbg_scroll = enable; }
 
 void commit_nbg_layers() {
     if (g_nbg_active) nbg_write_all(true);

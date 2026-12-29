@@ -80,11 +80,15 @@ static void parameter_region_rules() {
     hi.table_address = 0x6880u;
     assert(rot::validate(hi) == rot::Status::BadPlane);
 
-    /* Mode 3 (window switching) needs the rotation window control register,
-     * which this manager does not model: refused, not misrendered. */
+    /* Mode 3 (window switching) is accepted and reaches RPMD; like modes 1
+     * and 2 it reads set B, so the whole A+B region must fit. */
     rot::Layer window = l;
     window.parameter_mode = 3u;
-    assert(rot::validate(window) == rot::Status::BadFormat);
+    assert(rot::validate(window) == rot::Status::Ok);
+    assert(rot::compose(window).rpmd == 3u);
+    window.char_banks = 1u << nbg::kBankB0;
+    window.table_address = 0x7FF40u;
+    assert(rot::validate(window) == rot::Status::BadPlane);
 
     rot::Layer wild = l;
     wild.parameter_mode = 4u;
@@ -226,6 +230,9 @@ static void bitmap_format_validates_and_composes() {
     assert(rot::validate(mode_b) == rot::Status::Ok);
     const rot::Registers b = rot::compose(mode_b);
     assert(b.mpofr_b == 0x20u && b.mp_b[0] == 0u && b.plsz_b == 0u);
+    /* Set B takes the screen-over mode too, or it repeats the picture. */
+    mode_b.over = 2u;
+    assert(rot::compose(mode_b).plsz_b == 0x8000u);
 
     /* A bitmap needs no pages, so a zero page count must not reach map_value. */
     assert(l.pages_x == 0u && l.pages_y == 0u);

@@ -34,6 +34,36 @@ int32_t wrap(int64_t v, int32_t period) {
     return static_cast<int32_t>(v < 0 ? v + period : v);
 }
 
+/* The map's axes; all zero is the identity. */
+void axes_of(const sat_vdp2_floor_t& floor, int64_t a[4]) {
+    const sat_fx16_t* given = floor.axes;
+    const bool none = given[0] == 0 && given[1] == 0 && given[2] == 0 && given[3] == 0;
+    a[0] = none ? kOne : given[0];
+    a[1] = none ? 0 : given[1];
+    a[2] = none ? 0 : given[2];
+    a[3] = none ? kOne : given[3];
+}
+
+/* matrix = axes * {right, forward} / per: the rows of `axes` are the map x and
+ * y, `m` the world x and z of the two screen axes. mx/my take the eye through
+ * the same axes. */
+void place(const sat_vdp2_floor_t& floor, const int64_t m[4], const sat_vec3_t& eye,
+           int64_t half_width, int64_t top, int64_t per, sat_vdp2_rotation_params_t* params) {
+    int64_t a[4];
+    axes_of(floor, a);
+    const int64_t x = static_cast<int64_t>(floor.density) * eye.x / kOne;
+    const int64_t z = static_cast<int64_t>(floor.density) * eye.z / kOne;
+    params->matrix[0] = static_cast<int32_t>((a[0] * m[0] + a[1] * m[2]) / per);
+    params->matrix[1] = static_cast<int32_t>((a[0] * m[1] + a[1] * m[3]) / per);
+    params->matrix[3] = static_cast<int32_t>((a[2] * m[0] + a[3] * m[2]) / per);
+    params->matrix[4] = static_cast<int32_t>((a[2] * m[1] + a[3] * m[3]) / per);
+    /* mx/my count from the viewpoint (half_width, top) the matrix turns about. */
+    params->mx = wrap(floor.origin_x + ((a[0] * x + a[1] * z) >> 16), floor.period) -
+                 static_cast<int32_t>(half_width * kOne);
+    params->my = wrap(floor.origin_y + ((a[2] * x + a[3] * z) >> 16), floor.period) -
+                 static_cast<int32_t>(top * kOne);
+}
+
 }  // namespace
 
 /* With view_proj = P * V, row 0 is fx * right, row 1 fy * up and row 3 the
@@ -120,13 +150,69 @@ extern "C" sat_result_t sat_vdp2_floor_from_view(const sat_vdp2_floor_t* floor, 
     params->dx = static_cast<int32_t>(kOne);
     params->yst = static_cast<int32_t>(focal_px * (f_h + div(u_h * kOne, focal_y)) / kOne);
     params->dyst = static_cast<int32_t>(div(-focal_px * u_h, focal_y * half_h));
-    params->matrix[0] = static_cast<int32_t>(right[0]);
-    params->matrix[1] = static_cast<int32_t>(g[0]);
-    params->matrix[3] = static_cast<int32_t>(right[2]);
-    params->matrix[4] = static_cast<int32_t>(g[1]);
-    params->mx = wrap(floor->origin_x + static_cast<int64_t>(floor->density) * eye->x / kOne, floor->period);
-    params->my = wrap(floor->origin_y + static_cast<int64_t>(floor->density) * eye->z / kOne, floor->period);
+    const int64_t screen[4] = {right[0], g[0], right[2], g[1]};
+    place(*floor, screen, *eye, 0, 0, kOne, params);
     params->kx = params->ky = static_cast<int32_t>(kOne);
     params->coefficient_step = static_cast<int32_t>(kOne);
+    return SAT_OK;
+}
+
+/* Line y is depth = drop * focal / |y - horizon| down the view, and dot x of it
+ * lies (x - width/2) * depth / focal to the right. With the coefficient
+ * k = focal / |y - horizon| those are k * drop and k * (x - width/2) * drop /
+ * focal: a start row `drop` rows from the viewpoint and a step of drop / focal
+ * per dot, both in map dots, which the matrix turns into the map. */
+extern "C" sat_result_t sat_vdp2_floor_from_yaw(const sat_vdp2_floor_t* floor,
+                                                const sat_vdp2_yaw_camera_t* camera,
+                                                sat_vdp2_rotation_params_t* params, uint32_t* coefficients) {
+    if (floor == nullptr || camera == nullptr || params == nullptr || floor->width < 2u ||
+        floor->height < 2u || floor->density <= 0 || floor->period < 0 || camera->focal == 0u ||
+        camera->horizon < -2048 || camera->horizon > 2047) return SAT_ERR_INVALID_ARG;
+    const int64_t above = static_cast<int64_t>(camera->eye.y) - floor->plane_y;
+    /* The table's start and step keep 10 fraction bits, the matrix up to +-8:
+     * a map stretched by its axes puts the stretch into the step, where a low
+     * eye needs the bits, and leaves the matrix within +-1. */
+    int64_t a[4], per = kOne;
+    axes_of(*floor, a);
+    for (int64_t v : a) {
+        if (v > per) per = v;
+        if (-v > per) per = -v;
+    }
+    const int64_t dots = ((above < 0 ? -above : above) * floor->density) >> 16;   /* 16.16 */
+    const int64_t drop = dots < 4000 * kOne ? (dots * per) >> 16 : dots;
+    const int64_t half_w = floor->width / 2u, horizon = camera->horizon;
+    const int64_t yst = horizon * kOne + drop;
+    if (drop <= 0 || drop >= 4000 * kOne || yst >= 4096 * kOne || yst < -4096 * kOne)
+        return SAT_ERR_UNSUPPORTED;
+    /* Rounded to the 10 fraction bits the VDP2 keeps, so the line stays centred. */
+    const int64_t dx = ((static_cast<int32_t>(drop) + camera->focal / 2) / camera->focal + 32) & ~63;
+    if (dx <= 0 || dx >= 4 * kOne) return SAT_ERR_UNSUPPORTED;
+    const int64_t x_start = half_w * (kOne - dx);
+    if (x_start >= 4096 * kOne || x_start < -4096 * kOne) return SAT_ERR_UNSUPPORTED;
+    const int64_t s = sat_sin16(camera->yaw), c = sat_cos16(camera->yaw);
+    /* World x and z of the screen's right axis and of the view direction. */
+    const int64_t screen[4] = {c, -s, -s, -c};
+    *params = sat_vdp2_rotation_params_t{};
+    params->xst = static_cast<int32_t>(x_start);
+    params->yst = static_cast<int32_t>(yst);
+    params->dx = static_cast<int32_t>(dx);
+    params->px = params->cx = static_cast<int16_t>(half_w);
+    params->py = params->cy = camera->horizon;
+    place(*floor, screen, camera->eye, half_w, horizon, per, params);
+    /* The VDP2 drops the low 6 bits: round to nearest rather than down. */
+    for (int i = 0; i < 6; ++i) params->matrix[i] = (params->matrix[i] + 32) & ~63;
+    if (params->mx >= 8191 * kOne || params->mx < -8191 * kOne ||
+        params->my >= 8191 * kOne || params->my < -8191 * kOne) return SAT_ERR_UNSUPPORTED;
+    params->kx = params->ky = static_cast<int32_t>(kOne);
+    params->coefficient_step = static_cast<int32_t>(kOne);
+    if (coefficients == nullptr) return SAT_OK;
+    const uint32_t focal = static_cast<uint32_t>(camera->focal) << 16;
+    for (int32_t y = 0; y < floor->height; ++y) {
+        const int32_t lines = above > 0 ? y - camera->horizon : camera->horizon - y;
+        /* Next to the horizon the scale does not fit an entry. */
+        const uint32_t k = lines > 0 ? focal / static_cast<uint32_t>(lines) : 0u;
+        const bool shown = lines > 0 && k < (127u << 16);
+        coefficients[y] = rot::encode_coefficient(shown ? static_cast<int32_t>(k) : 0, !shown);
+    }
     return SAT_OK;
 }

@@ -750,7 +750,7 @@ HOST_TEST_EXTRA_test_water_prepare := src/graphics/3d/rendering/water_prepare.cp
 HOST_TEST_EXTRA_test_water_actor := src/graphics/3d/rendering/water_actor.cpp src/graphics/3d/rendering/water.cpp
 HOST_TEST_EXTRA_test_water_view := src/graphics/vdp2/water_view.cpp src/physics/3d/water_regions.cpp src/physics/3d/water_volume.cpp
 HOST_TEST_EXTRA_test_vdp2_environment := src/graphics/vdp2/environment.cpp
-HOST_TEST_EXTRA_test_vdp2_floor := src/graphics/vdp2/floor.cpp src/core/math3d/api.cpp
+HOST_TEST_EXTRA_test_vdp2_floor := src/graphics/vdp2/floor.cpp src/core/math3d/api.cpp src/core/math2d/api.cpp
 HOST_TEST_EXTRA_test_ram_cart_api := src/storage/cartridge/api.cpp src/core/memory/api.cpp
 HOST_TEST_EXTRA_test_ram_cart_1m := src/storage/cartridge/api.cpp src/core/memory/api.cpp
 HOST_TEST_EXTRA_test_abus_api := src/storage/cartridge/abus.cpp
@@ -770,10 +770,21 @@ HOST_TEST_EXTRA_test_ima_block := src/audio/music/codecs/ima.cpp
 HOST_TEST_EXTRA_test_exec := src/storage/cd/exec.cpp src/storage/cd/api.cpp src/storage/cd/filesystem.cpp src/storage/files/api.cpp src/storage/files/asset_runtime.cpp src/storage/files/asset_memory.cpp
 HOST_TEST_EXTRA_test_cdfs_logic := src/storage/cd/api.cpp src/storage/cd/filesystem.cpp src/storage/files/api.cpp src/storage/files/asset_runtime.cpp src/storage/files/asset_memory.cpp
 HOST_TEST_EXTRA_test_cd_block_api := src/hal/cd/block.cpp src/storage/cd/api.cpp
+HOST_TEST_EXTRA_test_contact3_patch := src/physics/3d/rigidbody.cpp
+HOST_TEST_EXTRA_test_contact3 := src/physics/3d/rigidbody.cpp
+HOST_TEST_EXTRA_test_rigidbody3 := src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_math3d_logic := src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_orbit_camera3d := src/graphics/3d/camera/orbit.cpp src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_follow_camera3d := src/graphics/3d/camera/follow.cpp
 HOST_TEST_EXTRA_test_transform3d := src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp
+HOST_TEST_EXTRA_test_obb3_manifold := src/physics/3d/obb.cpp
+HOST_TEST_EXTRA_test_sphere3_ccd_pair := src/physics/3d/sphere_ccd.cpp src/physics/3d/obb.cpp src/physics/3d/rigidbody.cpp
+HOST_TEST_EXTRA_test_sphere3_ccd_rotating := src/physics/3d/sphere_ccd.cpp src/physics/3d/obb.cpp src/physics/3d/rigidbody.cpp
+HOST_TEST_EXTRA_test_sphere3_ccd := src/physics/3d/sphere_ccd.cpp src/physics/3d/obb.cpp src/physics/3d/rigidbody.cpp
+HOST_TEST_EXTRA_test_obb3_rot_cast := src/physics/3d/obb.cpp
+HOST_TEST_EXTRA_test_obb3_box_cast := src/physics/3d/obb.cpp
+HOST_TEST_EXTRA_test_obb3_cast := src/physics/3d/obb.cpp
+HOST_TEST_EXTRA_test_obb3 := src/physics/3d/obb.cpp
 HOST_TEST_EXTRA_test_physics3_transform := src/physics/3d/transform.cpp src/physics/3d/world.cpp src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp src/physics/3d/collision.cpp src/physics/3d/sweep.cpp src/physics/3d/sweep_full.cpp
 HOST_TEST_EXTRA_test_scene_transform3d := src/graphics/3d/scene/transform.cpp src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_render3d_logic := src/core/math3d/api.cpp
@@ -797,6 +808,7 @@ HOST_TEST_EXTRA_test_music_disc := src/audio/music/player.cpp src/audio/music/op
 HOST_TEST_EXTRA_test_music_lean := src/audio/music/player.cpp src/audio/music/open.cpp src/audio/music/decoder.cpp src/audio/music/disc_feed.cpp src/audio/streaming/api.cpp src/audio/streaming/runtime.cpp src/storage/cd/disc_stream.cpp
 HOST_TEST_EXTRA_test_bh_sim := examples/bullet_hell_stress/bh_sim.c src/physics/2d/collision.cpp src/physics/spatial/2d.cpp src/graphics/2d/tate.cpp
 HOST_TEST_EXTRA_test_vdp1_checkpoint := src/hal/vdp1/vdp1.cpp tests/host_stubs/stub_scu_dma.cpp tests/host_stubs/stub_vdp1_clock.cpp
+HOST_TEST_EXTRA_test_vdp2_scroll_defer := src/hal/vdp2/vdp2.cpp src/hal/vdp2/color_calc.cpp tests/host_stubs/stub_scu_dma.cpp
 HOST_TEST_EXTRA_test_vdp1_banks := src/hal/vdp1/vdp1.cpp tests/host_stubs/stub_scu_dma.cpp
 build/tests/test_vdp1_banks: HOST_CXXFLAGS += -DSAT_NATIVE_SCENE_COMMANDS=1
 build/tests/test_vdp1_checkpoint: HOST_CXXFLAGS += -DSAT_NATIVE_SCENE_COMMANDS=1
@@ -871,7 +883,7 @@ test: $(HOST_TEST_BINS)
 	for t in $(HOST_TEST_BINS); do \
 		./$$t; result=$$?; \
 		if [ $$result -eq 77 ]; then skipped=$$((skipped + 1)); \
-		elif [ $result -ne 0 ]; then echo "[test] FAILED: $t (exit $result)"; fail=1; fi; \
+		elif [ $$result -ne 0 ]; then echo "[test] FAILED: $$t (exit $$result)"; fail=1; fi; \
 	done; \
 	if [ $$fail -ne 0 ]; then echo "[test] FAILED"; exit 1; fi; \
 	if [ $$skipped -eq 0 ]; then echo "[test] all host tests passed"; \
@@ -905,3 +917,4 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 endif # LIBSATURN_LOCK_TRAMPOLINE
+

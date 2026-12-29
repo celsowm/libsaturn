@@ -78,3 +78,6 @@ bios/
 
 # macOS Finder metadata
 .DS_Store
+
+# Local MSVC harness build directory
+/harness/build-msvc-ninja2/

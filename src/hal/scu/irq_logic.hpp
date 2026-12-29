@@ -11,6 +11,7 @@ namespace saturn::hal::scu::irq_logic {
 constexpr uint8_t kSourceCount = 14u;
 constexpr uint8_t kVectorBase = 0x40u;
 constexpr uint8_t kVblankIn = 0u;
+constexpr uint8_t kVblankOut = 1u;
 constexpr uint8_t kTimer0 = 3u;
 constexpr uint8_t kTimer1 = 4u;
 /* Every internal source masked; bit 15 (A-bus) always is. */

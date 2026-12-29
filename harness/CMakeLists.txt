@@ -14,9 +14,9 @@ project(libsaturn_harness CXX)
 
 include(FetchContent)
 
-# Pin: StrikerX3/Ymir release v0.4.1 (2026-10-18). Bump deliberately, not by
+# Pin: StrikerX3/Ymir release v0.4.3 (2026-12-14). Bump deliberately, not by
 # accident — re-verify harness/tests still pass after moving this.
-set(YMIR_PIN_COMMIT "d49c0868cf9998d279394498ad0cd0efbd102ccb")
+set(YMIR_PIN_COMMIT "e4a0e0792f9aa29f3151ea45e202cb25f71a7109")
 
 # ymir-core is a library-only consumer of Ymir: no SDL3 frontend, no ImGui
 # debugger UI, no tests/tools app. Ymir's own CMakeLists.txt defaults
@@ -69,9 +69,10 @@ FetchContent_MakeAvailable(ymir)
 # the mask (the AVX2 and scalar paths were correct), so non-AVX2 builds
 # rendered a wrong blur. It touches a different file, so each patch can still
 # be reverse-checked on its own.
+# ymir_msvc_dirty_bitmap lets MSVC compile FindNextGroup<N> (error C2672).
 # ymir_smpc_test_reports adds opt-in synthetic INTBACK report bytes and makes
 # CONTINUE detection follow IREG0 bit 7 transitions, as the SMPC manual says.
-foreach(YMIR_DEBUG_PATCH_NAME ymir_harness_debug ymir_gradation_sse_fix ymir_smpc_test_reports)
+foreach(YMIR_DEBUG_PATCH_NAME ymir_harness_debug ymir_gradation_sse_fix ymir_smpc_test_reports ymir_msvc_dirty_bitmap)
     set(YMIR_DEBUG_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/${YMIR_DEBUG_PATCH_NAME}.patch")
     execute_process(
         COMMAND git -C "${ymir_SOURCE_DIR}" apply --check --reverse "${YMIR_DEBUG_PATCH}"

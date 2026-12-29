@@ -28,6 +28,7 @@ void restore(uint8_t, Handler) {}
 }
 namespace saturn::hal::scu {
 void on_vblank_in() {}
+void on_vblank_out() {}
 uint16_t ticks_per_frame() { return 0u; }
 uint64_t elapsed_ticks() { return 0u; }
 }

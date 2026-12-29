@@ -53,6 +53,15 @@ static void window_control_bytes_follow_the_registers() {
     assert((w[3] & 0xFFu) == 0u && ((w[3] >> 8u) & 0xFFu) == (0x08u | 0x04u));
 }
 
+static void rotation_window_bytes_are_not_inverted() {
+    /* RPMD 3: the area says where image B is drawn (manual 8.2). */
+    assert(rotation_window_byte({kAreaOff, kAreaOff, true, kAreaOff}) == 0u);
+    assert(rotation_window_byte({kAreaInside, kAreaOff, false, kAreaOff}) == 0x02u);
+    assert(rotation_window_byte({kAreaOutside, kAreaOff, false, kAreaOff}) == 0x03u);
+    assert(rotation_window_byte({kAreaOff, kAreaOutside, false, kAreaOff}) == 0x0Cu);
+    assert(rotation_window_byte({kAreaInside, kAreaInside, true, kAreaOff}) == 0x8Au);
+}
+
 static void mosaic_register_holds_size_minus_one() {
     assert(mosaic_valid(1u, 1u) && mosaic_valid(16u, 16u) && !mosaic_valid(0u, 4u) && !mosaic_valid(4u, 17u));
     assert(compose_mzctl(1u, 1u, 0u) == 0u);
@@ -200,6 +209,7 @@ int main() {
     window_positions_drop_the_low_horizontal_bit();
     line_window_table_is_a_word_address_with_enable();
     window_control_bytes_follow_the_registers();
+    rotation_window_bytes_are_not_inverted();
     mosaic_register_holds_size_minus_one();
     ratios_pack_by_screen();
     palette_sprites_mix_by_colour_msb();

@@ -20,8 +20,7 @@ in VBlank, so no table is ever rewritten while it is being read.
 
 ## The illegal combinations, demonstrated and recorded
 
-- the rotation window mode (RPMD 3) needs the rotation window control
-  register, which the manager does not model: `sat_vdp2_rotation_configure`
+- a parameter mode past the last one (4): `sat_vdp2_rotation_configure`
   and `sat_vdp2_rotation_set_parameter_mode` both refuse it with
   `SAT_ERR_INVALID_ARG`;
 - a parameter region whose byte address has bit 7 set: RPTA's bit 6 is
@@ -44,10 +43,9 @@ in VBlank, so no table is ever rewritten while it is being read.
 
 ## Limits
 
-- The window switching mode (RPMD 3), per-dot coefficients (they need a
-  whole rotation bank or Color RAM) and the coefficient line-colour
-  composition (RAKLCE/RBKLCE) are not modeled; the first two are refused,
-  all three are recorded in `docs/VDP2_SUPPORT_MATRIX.json`.
+- This example does not show the window switching mode (RPMD 3).
+  Per-dot coefficients (they need a whole rotation bank or Color RAM) and
+  the coefficient line-colour composition (RAKLCE/RBKLCE) are not modeled.
 - RBG1 is not implemented; that is E01 (`vdp2_dual_rotation`).
 - Emulator evidence only (Ymir); the hardware checklist row stays PENDING
   until a physical run is recorded.

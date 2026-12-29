@@ -50,6 +50,7 @@ bool g_timer0_line_only = false;
 inline void dispatch(uint8_t source) {
     g_count[source] = g_count[source] + 1u;
     if (source == logic::kVblankIn) on_vblank_in();
+    if (source == logic::kVblankOut) on_vblank_out();
     if (source == 12u && sat_scu_dma_illegal_isr != nullptr) sat_scu_dma_illegal_isr();
     const Handler handler = g_handler[source];
     if (handler != nullptr) handler(g_user[source]);

@@ -45,7 +45,9 @@ uint64_t observe_elapsed_ticks() {
 /* Interrupt-driven frames once the SCU delivers VBlank-IN. The frame clock
  * must be calibrated first: start() bounds its wait with it. */
 void init_interrupts() {
-    if (irq::start()) g_last_vblank_count = irq::count(irq_logic::kVblankIn);
+    if (!irq::start()) return;
+    g_last_vblank_count = irq::count(irq_logic::kVblankIn);
+    if (vdp1::needs_vblank_out()) (void)irq::retain(irq_logic::kVblankOut);
 }
 
 /* Call before irq::stop while the counter still holds its total. */
@@ -67,6 +69,10 @@ void shutdown_interrupts() {
 void on_vblank_in() {
     if (g_ticks_per_frame != 0u) (void)observe_elapsed_ticks();
     vdp1::on_vblank_in();
+}
+
+void on_vblank_out() {
+    vdp1::on_vblank_out();
 }
 
 uint32_t irq_fallbacks() {

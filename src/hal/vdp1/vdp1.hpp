@@ -194,6 +194,9 @@ uint32_t frames_dropped();
 /* Called by the SCU VBlank-IN handler: in ON_SUBMIT mode it asks for the
  * framebuffer change once the submitted list has ended. */
 void on_vblank_in();
+/* Double interlace picks each draw's lines at VBlank-OUT. */
+bool needs_vblank_out();
+void on_vblank_out();
 /* VBlank-INs an ON_SUBMIT swap waited through because its list had not
  * ended: fields that kept showing the previous picture. */
 uint32_t late_swaps();

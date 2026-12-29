@@ -15,7 +15,7 @@
 
 #define ASSERT_EQ(a, b) do { if ((a) != (b)) { \
     fprintf(stderr, "FAIL %s:%d: %s (%ld) != %s (%ld)\n", __FILE__, __LINE__, \
-            #a, (long)(a), #b, (long)(b)); \
+            #a, (long)(intptr_t)(a), #b, (long)(intptr_t)(b)); \
     exit(1); } } while(0)
 #define ASSERT_TRUE(cond) do { if (!(cond)) { \
     fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
