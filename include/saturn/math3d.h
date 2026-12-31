@@ -53,23 +53,38 @@ static inline sat_fx16_t sat_fx16_mul(sat_fx16_t a, sat_fx16_t b) {
     return (sat_fx16_t)(((int64_t)a * b) >> 16);
 }
 
+#if defined(__sh__)
+/* Keep the quotient bound check out of the common DIVU path. */
+static __attribute__((cold, noinline)) sat_fx16_t
+sat_detail_fx16_div_small(sat_fx16_t a, sat_fx16_t b) {
+    if (!b) return 0;
+    const uint32_t dividend = a < 0 ? 0u - (uint32_t)a : (uint32_t)a;
+    const uint32_t divisor = b < 0 ? 0u - (uint32_t)b : (uint32_t)b;
+    /* Keep the magnitude below INT32_MAX, including the two-negative
+     * overflow case in SH7604 section 10.3.3. */
+    const uint32_t limit = (divisor << 15) - (divisor > 32768u);
+    if (dividend >= limit) {
+        if (a == INT32_MIN && b == -1) return 0;
+        /* Divide the integer part first. Its remainder has magnitude
+         * below |b|, so scaling it by 65536 always fits DIVU's quotient. */
+        *(volatile uint32_t*)SAT_DETAIL_DIVU_DIVISOR = (uint32_t)b;
+        *(volatile uint32_t*)SAT_DETAIL_DIVU_WORD = (uint32_t)a;
+        const uint32_t integer = *(volatile uint32_t*)SAT_DETAIL_DIVU_WORD;
+        const int32_t remainder = (int32_t)*(volatile uint32_t*)SAT_DETAIL_DIVU_HIGH;
+        return (sat_fx16_t)((integer << 16) + (uint32_t)sat_detail_divu_q16(remainder, b));
+    }
+    return sat_detail_divu_q16(a, b);
+}
+#endif
+
 /* Truncate toward zero, wrapping to 32 bits. A zero divisor returns zero. */
 static inline sat_fx16_t sat_fx16_div(sat_fx16_t a, sat_fx16_t b) {
 #if defined(__sh__)
     /* Divisors outside [-ONE, ONE] guarantee a signed 32-bit quotient.
      * For smaller divisors, compare the magnitudes before starting DIVU. */
-    if (__builtin_expect((uint32_t)b + 65536u <= 131072u, 0)) {
-        if (!b) return 0;
-        const uint32_t dividend = a < 0 ? 0u - (uint32_t)a : (uint32_t)a;
-        const uint32_t divisor = b < 0 ? 0u - (uint32_t)b : (uint32_t)b;
-        /* Keep the magnitude below INT32_MAX, including the two-negative
-         * overflow case in SH7604 section 10.3.3. */
-        const uint32_t limit = (divisor << 15) - (divisor > 32768u);
-        if (dividend >= limit)
-            return (sat_fx16_t)(((int64_t)a * SAT_FX16_ONE) / b);
-    }
-    sat_detail_divu_start((uint32_t)(a >> 16), (uint32_t)a << 16, b);
-    return sat_detail_divu_quotient();
+    if (__builtin_expect((uint32_t)b + 65536u > 131072u, 1))
+        return sat_detail_divu_q16(a, b);
+    return sat_detail_fx16_div_small(a, b);
 #else
     return b ? (sat_fx16_t)(((int64_t)a * SAT_FX16_ONE) / b) : 0;
 #endif
