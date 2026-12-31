@@ -292,6 +292,28 @@ inline int32_t projected_area2(const sat_projected_vertex_t* screen, const uint1
     return corner_area2(a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y);
 }
 
+/* True when projection clamped a corner. Each axis is clamped on its own, so
+ * the winding of the quad may have turned over and its area proves nothing. */
+inline bool corner_clamped(const sat_projected_vertex_t& p) {
+    return p.x <= -kCoordLimit || p.x >= kCoordLimit ||
+           p.y <= -kCoordLimit || p.y >= kCoordLimit;
+}
+
+/* True when all four corners lie past the same edge of the screen. The caller
+ * has checked that they are in front of the camera. Clamping keeps a corner on
+ * its side, so this holds for clamped corners too. */
+inline bool beside_screen(const sat_projected_vertex_t* screen, const uint16_t* idx,
+                          uint16_t width, uint16_t height) {
+    const int32_t half_w = width / 2, half_h = height / 2;
+    unsigned sides = 15u;
+    for (unsigned i = 0u; i < 4u && sides != 0u; ++i) {
+        const sat_projected_vertex_t& p = screen[idx[i]];
+        sides &= (p.x < -half_w ? 1u : 0u) | (p.x > half_w ? 2u : 0u) |
+                 (p.y < -half_h ? 4u : 0u) | (p.y > half_h ? 8u : 0u);
+    }
+    return sides != 0u;
+}
+
 /* A quad is drawable only if every corner is in front of the camera: the VDP1
  * draws from four corners with no clipper, so a straddling quad would be
  * folded across the screen rather than cut at the near plane. */

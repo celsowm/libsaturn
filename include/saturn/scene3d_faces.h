@@ -395,7 +395,7 @@ typedef struct sat_scene3d_instance {
     /* 0 draws both sides; nonzero culls back faces by projected area and the
      * world normal. SAT_SCENE3D_CULL_SCREEN culls by projected area alone
      * (like a PlayStation NCLIP); the world normal then decides only faces
-     * with a corner behind the camera. */
+     * with a corner behind the camera or too far off-screen to project. */
     uint8_t cull_backfaces;
     /* Optional per-face mask: a nonzero byte draws that face from either side. */
     const uint8_t* double_sided_faces;

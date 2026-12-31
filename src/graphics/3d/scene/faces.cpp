@@ -1378,6 +1378,7 @@ static sat_result_t submit_instance(
      * otherwise retain the existing face-specific clipping decisions. This
      * amortizes repeated checks without discarding off-screen geometry. */
     bool all_positive=false,all_safe_rgb=false,all_safe_indexed=false;
+    bool any_clamped=true;
     if(mesh->face_count>=16u && static_cast<uint32_t>(mesh->face_count)*4u>mesh->vertex_count) {
         saturn::scene3d::projected_bounds::Bounds bounds;
         saturn::scene3d::projected_bounds::run(screen_scratch,mesh->vertex_count,&bounds);
@@ -1385,6 +1386,10 @@ static sat_result_t submit_instance(
         const int32_t min_y=bounds.min_y,max_y=bounds.max_y;
         const sat_fx16_t min_w=bounds.min_w;
         all_positive=min_w>0;
+        any_clamped=min_x<=-saturn::core::render3d::kCoordLimit ||
+            max_x>=saturn::core::render3d::kCoordLimit ||
+            min_y<=-saturn::core::render3d::kCoordLimit ||
+            max_y>=saturn::core::render3d::kCoordLimit;
         if(min_w>=scene->near_depth) {
             all_safe_rgb=min_x>=-1024 && min_y>=-1024 &&
                 max_x<=1023-static_cast<int32_t>(scene->width/2u) &&
@@ -1539,9 +1544,23 @@ static sat_result_t submit_instance(
         const uint16_t* idx=&mesh->indices[static_cast<uint32_t>(f)*4u];
         const bool cull_face=instance->cull_backfaces &&
             (!instance->double_sided_faces || !instance->double_sided_faces[f]);
-        const bool screen_test=cull_face &&
+        const bool in_front=(cull_face || any_clamped) &&
             (all_positive || (screen_scratch[idx[0]].w>0 && screen_scratch[idx[1]].w>0 &&
             screen_scratch[idx[2]].w>0 && screen_scratch[idx[3]].w>0));
+        /* The area of a face with a clamped corner may have the wrong sign:
+         * leave that face to its world normal. Such a face often lies wholly
+         * to one side of the screen, where it needs no clipping fallback. */
+        const bool clamped=in_front && any_clamped &&
+            (saturn::core::render3d::corner_clamped(screen_scratch[idx[0]]) ||
+             saturn::core::render3d::corner_clamped(screen_scratch[idx[1]]) ||
+             saturn::core::render3d::corner_clamped(screen_scratch[idx[2]]) ||
+             saturn::core::render3d::corner_clamped(screen_scratch[idx[3]]));
+        if (clamped && saturn::core::render3d::beside_screen(
+                screen_scratch,idx,scene->width,scene->height)) {
+            ++scene->culled_faces;
+            continue;
+        }
+        const bool screen_test=cull_face && in_front && !clamped;
         if (screen_test && saturn::core::render3d::projected_area2(screen_scratch,idx)<=0)
         {
             ++scene->culled_faces;

@@ -916,8 +916,57 @@ static void screen_culling_skips_only_the_world_test() {
     emitted_count=0;
 }
 
+/* Projection clamps a corner almost level with the eye to +-2047, one axis at
+ * a time, which can turn the winding of the projected quad over. The area of
+ * such a face proves nothing, so the world normal decides in both modes. The
+ * quad here winds backwards on the screen and faces the eye in the world. */
+static void clamped_corners_leave_culling_to_the_world_normal() {
+    constexpr sat_fx16_t one=SAT_FX16_ONE;
+    sat_mat4_t vp{};vp.m[0]=one;
+    const sat_vec3_t eye{},forward{0,0,one};
+    sat_scene3d_material_t material{};material.kind=SAT_SCENE3D_RGB;
+    material.rgb555=0x8123;material.color_calc_slot=SAT_INDEXED_SOLID_OPAQUE;
+    // One face, and enough copies of it to take the projected-bounds pass.
+    for(uint16_t copies : {uint16_t{1},uint16_t{16}})
+    for(uint8_t mode : {uint8_t{1},uint8_t{SAT_SCENE3D_CULL_SCREEN}})
+    for(int flip=0;flip<2;++flip)for(int32_t reach : {2046,2047}) {
+        sat_vec3_t vertices[4]={{-reach*one,10*one,10*one},{-reach*one,14*one,60*one},
+                                {4*one,14*one,60*one},{4*one,10*one,10*one}};
+        if(flip)std::swap(vertices[1],vertices[3]);
+        uint16_t corners[64],map[16]={};
+        for(unsigned i=0;i<64;++i)corners[i]=i%4;
+        sat_scene3d_face_t faces[16]{};uint32_t keys[16]{};uint16_t order[16]{};
+        sat_scene3d_faces_t scene{};
+        assert(sat_scene3d_faces_init(&scene,faces,keys,order,16)==SAT_OK);
+        sat_mesh_t mesh{};mesh.vertices=vertices;mesh.indices=corners;
+        mesh.vertex_count=mesh.vertex_cap=4;mesh.face_count=mesh.face_cap=copies;
+        sat_scene3d_instance_t instance{};instance.mesh=&mesh;instance.materials=&material;
+        instance.material_count=1;instance.face_materials=map;instance.cull_backfaces=mode;
+        sat_projected_vertex_t screen[4]{};
+        assert(sat_scene3d_faces_begin(&scene,&vp,&eye,&forward,one,320,224)==SAT_OK);
+        assert(sat_scene3d_faces_submit_instance(&scene,&instance,SAT_SCENE3D_SLOT_INHERIT,screen,nullptr)==SAT_OK);
+        const bool clamped=reach==2047;
+        const bool drawn=clamped ? !flip : flip && mode==SAT_SCENE3D_CULL_SCREEN;
+        assert(scene.count==(drawn?copies:0u) && scene.culled_faces==(drawn?0u:copies));
+        // Wholly past the left edge: dropped before the clipping fallback.
+        if(!clamped || flip)continue;
+        vertices[2].x=vertices[3].x=-161*one;
+        assert(sat_scene3d_faces_flush(&scene)==SAT_OK);
+        assert(sat_scene3d_faces_begin(&scene,&vp,&eye,&forward,one,320,224)==SAT_OK);
+        assert(sat_scene3d_faces_submit_instance(&scene,&instance,SAT_SCENE3D_SLOT_INHERIT,screen,nullptr)==SAT_OK);
+        assert(scene.count==0 && scene.culled_faces==copies);
+        vertices[2].x=vertices[3].x=-160*one;
+        assert(sat_scene3d_faces_flush(&scene)==SAT_OK);
+        assert(sat_scene3d_faces_begin(&scene,&vp,&eye,&forward,one,320,224)==SAT_OK);
+        assert(sat_scene3d_faces_submit_instance(&scene,&instance,SAT_SCENE3D_SLOT_INHERIT,screen,nullptr)==SAT_OK);
+        assert(scene.count==copies && scene.culled_faces==0);
+    }
+    emitted_count=0;
+}
+
 int main() {
     screen_culling_skips_only_the_world_test();
+    clamped_corners_leave_culling_to_the_world_normal();
     pre_projected_instance_matches_world_submission();
     bounded_cold_store_skips_and_counts_overflow();
     offscreen_corner_keeps_other_faces_out_of_the_cold_store();

@@ -61,6 +61,9 @@ The version is defined once, in the `VERSION` file.
 
 ### Fixed
 
+- Scene faces with a corner almost level with the camera no longer vanish. Projection clamps such a corner, which could
+  reverse the face's screen winding and cull it as a back face. Its world normal now decides. A face like that lying
+  wholly past one edge of the screen is dropped before the clipping fallback.
 - Tiled indexed quads fill clipped cells with their supplied colours when opaque coverage or high-speed shrink is enabled. Panels wholly outside the viewport skip subdivision.
 - `vdp2_arena` example: a wall still on screen could be skipped, leaving a black hole in a corner. It also draws
   with both SH-2s and skips off-screen blocks now.
