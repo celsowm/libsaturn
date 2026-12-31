@@ -4,6 +4,7 @@
 namespace saturn::core {
 
 /* The VDP1 command list and Gouraud tables are not here: they are written in VDP1 VRAM (src/hal/vdp1/vdp1.cpp). */
-RuntimeState g_state SATURN_WRAM_L = {};
+/* Work RAM High: sat_exec overwrites Work RAM Low while its progress callback draws. */
+RuntimeState g_state = {};
 
 }  // namespace saturn::core
