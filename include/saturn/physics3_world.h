@@ -21,9 +21,7 @@ typedef struct sat_physics3_material {
 /* Unit rotation quaternion; (0,0,0,ONE) is the identity. Rolling spin is
  * world-space radians per fixed tick. Renderer can construct a rotation
  * matrix from this quaternion independently of the physics world. */
-typedef struct sat_physics3_quat {
-    sat_fx16_t x,y,z,w;
-} sat_physics3_quat_t;
+typedef sat_quat_t sat_physics3_quat_t;
 typedef struct sat_physics3_actor {
     sat_physics3_kind_t kind;
     sat_physics3_material_t material;

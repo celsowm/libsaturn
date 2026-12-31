@@ -23,8 +23,8 @@ extern "C" {
  *
  * Rotations are unit quaternions in Q15 (32768 = 1.0). Joint transforms are
  * rigid (rotation + translation); translations are 16.16 like the rest of
- * the library. Matrices are the library's row-major sat_mat4_t, translation
- * in m[3], m[7], m[11].
+ * the library. Nodes store row-major sat_affine3_t matrices and the world
+ * matrix getters return sat_mat4_t. Both store translation in m[3], m[7], m[11].
  *
  * Quaternion inputs must be (approximately) unit length; use
  * sat_quat16_normalize for anything computed. Interpolation is normalised
@@ -38,6 +38,11 @@ typedef struct sat_quat16 {
     int16_t z;
     int16_t w;
 } sat_quat16_t;
+
+/* Convert between compact Q15 poses and Q16.16 rotations. Expansion is
+ * exact. Packing rounds to the nearest Q15 value and saturates at +32767. */
+void sat_quat16_to_quat(sat_quat_t* out, const sat_quat16_t* q);
+void sat_quat16_from_quat(sat_quat16_t* out, const sat_quat_t* q);
 
 void sat_quat16_identity(sat_quat16_t* out);
 /* Scales to unit length. A zero quaternion becomes identity. */

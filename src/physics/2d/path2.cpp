@@ -171,7 +171,8 @@ void fill_sample(const sat_path2_t& p, int64_t s, sat_path2_sample_t& out) {
     case SAT_PATH2_CIRCLE: {
         const int64_t f = (s << 16) / p.length;
         const sat_angle16_t angle = static_cast<sat_angle16_t>(static_cast<int64_t>(p.start_angle) + ((static_cast<int64_t>(p.sweep) * f) >> 16));
-        const sat_fx16_t c = m2::cos16(angle), sn = m2::sin16(angle);
+        sat_fx16_t sn, c;
+        m2::sincos16(angle, &sn, &c);
         position = {saturate32(static_cast<int64_t>(p.center.x) + ((static_cast<int64_t>(p.radius) * c) >> 16)),
                     saturate32(static_cast<int64_t>(p.center.y) + ((static_cast<int64_t>(p.radius) * sn) >> 16))};
         tangent = p.sweep > 0 ? sat_vec2_t{-sn, c} : sat_vec2_t{sn, -c};

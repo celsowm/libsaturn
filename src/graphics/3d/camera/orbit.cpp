@@ -28,10 +28,13 @@ extern "C" sat_result_t sat_orbit_camera3d_update(sat_orbit_camera3d_t* c) {
 
     const sat_fx16_t yaw=sat_fx16_from_int(c->yaw_deg);
     const sat_fx16_t pitch=sat_fx16_from_int(c->pitch_deg);
-    const sat_fx16_t r=sat_fx16_mul(c->distance,sat_cos_deg(pitch));
-    const int64_t x=static_cast<int64_t>(c->target.x)+sat_fx16_mul(r,sat_sin_deg(yaw));
-    const int64_t y=static_cast<int64_t>(c->target.y)+sat_fx16_mul(c->distance,sat_sin_deg(pitch));
-    const int64_t z=static_cast<int64_t>(c->target.z)+sat_fx16_mul(r,sat_cos_deg(yaw));
+    sat_fx16_t sin_pitch, cos_pitch, sin_yaw, cos_yaw;
+    sat_sincos_deg(pitch, &sin_pitch, &cos_pitch);
+    sat_sincos_deg(yaw, &sin_yaw, &cos_yaw);
+    const sat_fx16_t r=sat_fx16_mul(c->distance,cos_pitch);
+    const int64_t x=static_cast<int64_t>(c->target.x)+sat_fx16_mul(r,sin_yaw);
+    const int64_t y=static_cast<int64_t>(c->target.y)+sat_fx16_mul(c->distance,sin_pitch);
+    const int64_t z=static_cast<int64_t>(c->target.z)+sat_fx16_mul(r,cos_yaw);
     if(x<INT32_MIN || x>INT32_MAX || y<INT32_MIN || y>INT32_MAX ||
        z<INT32_MIN || z>INT32_MAX)
         return SAT_ERR_INVALID_ARG;

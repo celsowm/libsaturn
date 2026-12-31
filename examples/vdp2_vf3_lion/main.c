@@ -628,8 +628,7 @@ static sat_vdp2_rotation_params_t plane(int platform, uint32_t table, uint32_t* 
 
 static void set_view(uint16_t angle) {
     view_angle = angle;
-    sine = sat_sin16((sat_angle16_t)angle);
-    cosine = sat_cos16((sat_angle16_t)angle);
+    sat_sincos16(angle, &sine, &cosine);
     eye_x = -sine * RADIUS;
     eye_z = -cosine * RADIUS;
 }

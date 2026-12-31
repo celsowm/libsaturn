@@ -1,5 +1,6 @@
 #include "saturn/contact3.h"
 #include <stdint.h>
+#include "src/core/math3d/logic.hpp"
 
 namespace {
 constexpr int64_t one = 65536;
@@ -35,45 +36,18 @@ bool cross(const sat_vec3_t& a,const sat_vec3_t& b,sat_vec3_t& out) {
 bool bounded(sat_fx16_t v,int64_t limit) {
     return int64_t(v)>=-limit && int64_t(v)<=limit;
 }
-bool norm2(const sat_physics3_quat_t& q,uint64_t& n) {
-    if (!bounded(q.x,2*one)||!bounded(q.y,2*one)||
-        !bounded(q.z,2*one)||!bounded(q.w,2*one)) return false;
-    n=uint64_t(int64_t(q.x)*q.x)+uint64_t(int64_t(q.y)*q.y)
-        +uint64_t(int64_t(q.z)*q.z)+uint64_t(int64_t(q.w)*q.w);
-    return n!=0;
-}
-uint64_t isqrt(uint64_t n) {
-    uint64_t bit=uint64_t(1)<<62, root=0;
-    while (bit>n) bit>>=2;
-    while (bit) {
-        if(n>=root+bit){n-=root+bit;root=(root>>1)+bit;}
-        else root>>=1;
-        bit>>=2;
-    }
-    return root;
-}
-bool unit(const sat_physics3_quat_t& q) {
-    uint64_t n=0;
-    return norm2(q,n) && n>=one*one-one*one/128 &&
-        n<=one*one+one*one/128;
-}
+using saturn::core::math3d::isqrt64;
+using saturn::core::math3d::quat_unit;
 bool valid(const sat_rigidbody3_t& b) {
     return b.inverse_mass>=0 && b.inverse_inertia.x>=0 &&
-        b.inverse_inertia.y>=0 && b.inverse_inertia.z>=0 && unit(b.orientation);
+        b.inverse_inertia.y>=0 && b.inverse_inertia.z>=0 && quat_unit(b.orientation);
 }
 bool angular_range(const sat_vec3_t& a) {
     return bounded(a.x,one/2)&&bounded(a.y,one/2)&&bounded(a.z,one/2);
 }
 void rotation(const sat_physics3_quat_t& q,sat_mat4_t& m) {
-    // All products bounded by validated unit quaternion.
-    const int64_t x=q.x,y=q.y,z=q.z,w=q.w;
-    m={};
-    m.m[0]=one-2*(y*y+z*z)/one;
-    m.m[1]=2*(x*y-z*w)/one; m.m[2]=2*(x*z+y*w)/one;
-    m.m[4]=2*(x*y+z*w)/one; m.m[5]=one-2*(x*x+z*z)/one;
-    m.m[6]=2*(y*z-x*w)/one;
-    m.m[8]=2*(x*z-y*w)/one; m.m[9]=2*(y*z+x*w)/one;
-    m.m[10]=one-2*(x*x+y*y)/one; m.m[15]=one;
+    saturn::core::math3d::quat_rows(m.m,q,nullptr);
+    saturn::core::math3d::set_affine_row(m.m);
 }
 bool transform(const sat_mat4_t& m,const sat_vec3_t& v,bool transpose,sat_vec3_t& out) {
     sat_fx16_t r[3];
@@ -108,15 +82,11 @@ sat_result_t sat_rigidbody3_init(sat_rigidbody3_t* b,sat_fx16_t im,
 }
 sat_result_t sat_rigidbody3_normalize_quat(const sat_physics3_quat_t* q,
     sat_physics3_quat_t* out) {
-    uint64_t n=0;
-    if(!q||!out||!norm2(*q,n)) return SAT_ERR_INVALID_ARG;
-    // Scale tiny inputs before taking the integer root, preserving precision.
-    int64_t x=q->x,y=q->y,z=q->z,w=q->w;
-    while(n<uint64_t(one*one/4)) {x*=2;y*=2;z*=2;w*=2;n*=4;}
-    const int64_t d=static_cast<int64_t>(isqrt(n));
-    sat_physics3_quat_t r={sat_fx16_t(x*one/d),sat_fx16_t(y*one/d),
-        sat_fx16_t(z*one/d),sat_fx16_t(w*one/d)};
-    *out=r; return SAT_OK;
+    if(!q||!out||!bounded(q->x,2*one)||!bounded(q->y,2*one)||
+        !bounded(q->z,2*one)||!bounded(q->w,2*one)||
+        !(q->x||q->y||q->z||q->w)) return SAT_ERR_INVALID_ARG;
+    *out=saturn::core::math3d::quat_normalize(*q);
+    return SAT_OK;
 }
 sat_result_t sat_rigidbody3_model_matrix(const sat_rigidbody3_t* b,sat_mat4_t* out) {
     if(!b||!out||!valid(*b)) return SAT_ERR_INVALID_ARG;
@@ -174,7 +144,7 @@ bool normalize_vector(const sat_vec3_t& v,sat_vec3_t& out) {
     if(!n)return false;
     int64_t x=v.x,y=v.y,z=v.z;
     while(n<uint64_t(one*one/4)){x*=2;y*=2;z*=2;n*=4;}
-    const int64_t d=int64_t(isqrt(n));
+    const int64_t d=int64_t(isqrt64(n));
     return put(x*one/d,out.x)&&put(y*one/d,out.y)&&put(z*one/d,out.z);
 }
 bool contact_normal(const sat_vec3_t& v,sat_vec3_t& out) {
@@ -322,7 +292,7 @@ bool clamp_disk(sat_fx16_t& u,sat_fx16_t& v,sat_fx16_t limit){
     const uint64_t sq=uint64_t(int64_t(u)*u)+uint64_t(int64_t(v)*v);
     if(sq<=uint64_t(int64_t(limit)*limit))return true;
     // Round length UP: projection never exceeds the requested disk radius.
-    uint64_t d=isqrt(sq);
+    uint64_t d=isqrt64(sq);
     if(d*d<sq)++d;
     return put(int64_t(u)*limit/int64_t(d),u)&&
         put(int64_t(v)*limit/int64_t(d),v);

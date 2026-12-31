@@ -62,8 +62,8 @@ extern "C" sat_result_t sat_voxel_terrain_render(
     const int32_t horizon = static_cast<int32_t>(target->height / 2u) +
                             camera->pitch_pixels;
     const int32_t altitude = camera->y >> 16;
-    const sat_fx16_t forward_x = sat_sin_deg(camera->angle);
-    const sat_fx16_t forward_z = sat_cos_deg(camera->angle);
+    sat_fx16_t forward_x, forward_z;
+    sat_sincos_deg(camera->angle, &forward_x, &forward_z);
     const sat_fx16_t right_x = forward_z;
     const sat_fx16_t right_z = -forward_x;
 

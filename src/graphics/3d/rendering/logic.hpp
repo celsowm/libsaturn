@@ -94,31 +94,11 @@ inline bool project_axis_clamped(int64_t num, int32_t depth, int16_t* value) {
 /* These two helpers bracket only the divider's memory-mapped transaction.
  * The sparse batch loop can run the Y numerator arithmetic between them. */
 inline void project_axis_start(int64_t numerator, int32_t depth) {
-#if defined(__sh__)
-    *reinterpret_cast<volatile uint32_t*>(saturn::core::math3d::kDivuDivisorAddress) =
-        static_cast<uint32_t>(depth);
-    *reinterpret_cast<volatile uint32_t*>(saturn::core::math3d::kDivuDividendHighAddress) =
-        static_cast<uint32_t>(static_cast<uint64_t>(numerator) >> 32u);
-    *reinterpret_cast<volatile uint32_t*>(saturn::core::math3d::kDivuDividendLowQuotientAddress) =
-        static_cast<uint32_t>(numerator);
-    __asm__ volatile("" ::: "memory");
-#else
-    (void)numerator;
-    (void)depth;
-#endif
+    saturn::core::math3d::divu_start(numerator, depth);
 }
 
 inline int16_t project_axis_finish(int64_t numerator, int32_t depth) {
-#if defined(__sh__)
-    (void)numerator;
-    (void)depth;
-    const int32_t quotient = static_cast<int32_t>(
-        *reinterpret_cast<volatile uint32_t*>(saturn::core::math3d::kDivuDividendLowQuotientAddress));
-    return static_cast<int16_t>(quotient / 2);
-#else
-    return static_cast<int16_t>(
-        saturn::core::math3d::div_s64_s32(numerator, depth) / 2);
-#endif
+    return static_cast<int16_t>(saturn::core::math3d::divu_finish(numerator, depth) / 2);
 }
 
 inline int16_t project_axis(int32_t coordinate, int32_t scale, int32_t depth) {
@@ -987,8 +967,8 @@ inline sat_fx16_t clamp_floor(sat_fx16_t floor_intensity) {
 /* Intensity for a normal of ANY length.
  *
  * dot(n_hat, L) is dot(n, L) / |n|, so an unnormalised normal costs one
- * square root and one 64-bit divide here instead of the root and three
- * divides normalising it would have cost first. That matters: with a mesh
+ * square root and one 64-bit divide here. Normalising first would also
+ * require three multiplies. That matters: with a mesh
  * scene the normal path was measured at 64% of the frame. */
 inline sat_fx16_t face_intensity3_scaled(const sat_vec3_t& normal, sat_fx16_t floor_intensity) {
     const sat_fx16_t floor_value = clamp_floor(floor_intensity);

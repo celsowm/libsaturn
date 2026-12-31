@@ -661,8 +661,7 @@ static void make_picture(uint32_t picture, uint32_t window_table) {
 
 static void set_view(uint16_t angle) {
     view_angle = angle;
-    sine = sat_sin16((sat_angle16_t)angle);
-    cosine = sat_cos16((sat_angle16_t)angle);
+    sat_sincos16(angle, &sine, &cosine);
     eye_x = CENTER * ONE - sine * RADIUS;
     eye_z = CENTER * ONE - cosine * RADIUS;
 }

@@ -1,22 +1,9 @@
 #include "saturn/skin3d.h"
+#include "src/core/math3d/logic.hpp"
 
 namespace {
 
-uint32_t isqrt64(uint64_t v) {
-    uint64_t r = 0;
-    uint64_t bit = (uint64_t)1 << 62;
-    while (bit > v) bit >>= 2;
-    while (bit) {
-        if (v >= r + bit) {
-            v -= r + bit;
-            r = (r >> 1) + bit;
-        } else {
-            r >>= 1;
-        }
-        bit >>= 2;
-    }
-    return (uint32_t)r;
-}
+using saturn::core::math3d::isqrt64;
 
 int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 

@@ -1,13 +1,10 @@
 #pragma once
 #include "saturn/transform3d.h"
 
-// Shared traversal for the production comparator and experimental kernels.
-// Preserve validation, arbitrary parent order, roots and dirty propagation.
 namespace saturn::core::hierarchy {
-template<class Compose>
 inline sat_result_t evaluate(
     sat_transform3d_world_t* world, uint16_t* scratch,
-    uint16_t scratch_capacity, Compose compose) {
+    uint16_t scratch_capacity) {
     if (!world || !world->nodes || !world->capacity ||
         world->count > world->capacity || !scratch)
         return SAT_ERR_INVALID_ARG;
@@ -42,17 +39,16 @@ inline sat_result_t evaluate(
                 world->nodes[node.parent].eval_state == 2;
             const bool changed = node.dirty || parent_changed;
             if (changed) {
-                sat_mat4_t local_matrix{};
-                if(node.use_local_matrix)local_matrix=node.local_matrix;
-                else SAT_TRY(sat_model_transform3d_matrix(&node.local, &local_matrix));
+                if (!node.use_local_matrix) {
+                    sat_mat4_t local;
+                    SAT_TRY(sat_model_transform3d_matrix(&node.local, &local));
+                    SAT_TRY(sat_affine3_from_mat4(&node.local_matrix, &local));
+                }
                 if (node.parent == SAT_TRANSFORM3D_ROOT) {
-                    node.world = local_matrix;
+                    node.world = node.local_matrix;
                 } else {
-                    sat_mat4_t composite{};
-                    SAT_TRY(compose(
-                        &composite, &world->nodes[node.parent].world,
-                        &local_matrix));
-                    node.world = composite;
+                    SAT_TRY(sat_affine3_multiply(
+                        &node.world, &world->nodes[node.parent].world, &node.local_matrix));
                 }
                 node.dirty = 0;
             }

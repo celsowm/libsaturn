@@ -372,10 +372,13 @@ TEST(sphere_wedge_surface_and_cut_walls_face_the_right_way) {
         sat_vec3_t fc;
         ASSERT_EQ(face_normal(&mesh, i, &normal), SAT_OK);
         ASSERT_EQ(face_center(&mesh, i, &fc), SAT_OK);
-        if (vec3_dot_raw(normal, vec3_sub(fc, center)) > 0) {
-            continue; /* an outward-facing surface face */
+        /* Cut walls use the extra axis vertices. Rounding the ring coordinates
+         * can move the radial dot product of a wall slightly to either side of zero. */
+        const uint16_t axis = (rings + 1u) * segments;
+        if (mesh.indices[4u * i] < axis) {
+            ASSERT_TRUE(vec3_dot_raw(normal, vec3_sub(fc, center)) > 0);
+            continue;
         }
-        /* Everything else has to be a cut wall, facing into the opening. */
         ++walls;
         ASSERT_TRUE(vec3_dot_raw(normal, gap_dir) > 0);
     }

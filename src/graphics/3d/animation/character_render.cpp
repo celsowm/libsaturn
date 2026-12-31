@@ -48,10 +48,13 @@ extern "C" sat_result_t sat_character_shadow(sat_scene_t* scene, const sat_vec3_
     for (uint16_t i = 0; i < segments; ++i) {
         const sat_fx16_t a = (static_cast<int32_t>(i) * 360 * SAT_FX16_ONE) / segments;
         const sat_fx16_t b = (static_cast<int32_t>(i+1) * 360 * SAT_FX16_ONE) / segments;
-        sat_vec3_t p{center->x + sat_fx16_mul(rx, sat_cos_deg(a)), y,
-            center->z + sat_fx16_mul(rz, sat_sin_deg(a))};
-        sat_vec3_t q{center->x + sat_fx16_mul(rx, sat_cos_deg(b)), y,
-            center->z + sat_fx16_mul(rz, sat_sin_deg(b))};
+        sat_fx16_t sin_a, cos_a, sin_b, cos_b;
+        sat_sincos_deg(a, &sin_a, &cos_a);
+        sat_sincos_deg(b, &sin_b, &cos_b);
+        sat_vec3_t p{center->x + sat_fx16_mul(rx, cos_a), y,
+            center->z + sat_fx16_mul(rz, sin_a)};
+        sat_vec3_t q{center->x + sat_fx16_mul(rx, cos_b), y,
+            center->z + sat_fx16_mul(rz, sin_b)};
         sat_quad3_t quad{{{center->x,y,center->z}, p, q, q}};
         const sat_result_t st = sat_scene_submit_quad(scene, &quad, &mat, pass);
         if (st != SAT_OK) { scene->faces.count = before; return st; }

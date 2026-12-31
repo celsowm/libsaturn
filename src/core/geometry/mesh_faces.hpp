@@ -37,8 +37,8 @@ inline sat_result_t face_quad(const sat_mesh_t* mesh, uint16_t face, sat_quad3_t
  *
  * This is the hot path. Backface culling only needs the sign of a dot
  * product, and shading only needs the dot divided by the length, so making
- * every face pay for a square root and three 64-bit divides -- which is what
- * a normalised normal costs on a CPU with neither -- is pure waste. Profiling
+ * every face pay for a square root, a divide and three multiplies is pure
+ * waste. Profiling
  * the board camera put 64% of the frame in exactly that.
  *
  * Degenerate faces are ordinary here, not exceptional: a sphere pole band

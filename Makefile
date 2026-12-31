@@ -716,6 +716,7 @@ HOST_CXXFLAGS  := -std=c++20 -Wall -Wextra -O1 -Iinclude -iquote . -Ibuild/gener
 HOST_TEST_SRCS := $(wildcard tests/host/*.cpp)
 HOST_TEST_BINS := $(patsubst tests/host/%.cpp,$(BUILD_DIR)/tests/%,$(HOST_TEST_SRCS))
 HOST_TOOL_TESTS := $(wildcard tests/tools/*.py)
+HOST_TRIG_OBJ := $(BUILD_DIR)/tests/math_trig.o
 
 # Some host tests exercise logic that lives in a library .cpp file rather than
 # a header (e.g. font glyph tables), and stub out that file's hardware calls
@@ -773,7 +774,7 @@ HOST_TEST_EXTRA_test_cd_block_api := src/hal/cd/block.cpp src/storage/cd/api.cpp
 HOST_TEST_EXTRA_test_contact3_patch := src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_contact3 := src/physics/3d/rigidbody.cpp
 HOST_TEST_EXTRA_test_rigidbody3 := src/physics/3d/rigidbody.cpp
-HOST_TEST_EXTRA_test_math3d_logic := src/core/math3d/api.cpp
+HOST_TEST_EXTRA_test_math3d_logic := src/core/math3d/api.cpp src/core/math2d/api.cpp
 HOST_TEST_EXTRA_test_orbit_camera3d := src/graphics/3d/camera/orbit.cpp src/core/math3d/api.cpp
 HOST_TEST_EXTRA_test_follow_camera3d := src/graphics/3d/camera/follow.cpp
 HOST_TEST_EXTRA_test_transform3d := src/graphics/3d/geometry/transform.cpp src/graphics/3d/scene/api.cpp src/core/math3d/api.cpp
@@ -871,9 +872,14 @@ HOST_TEST_EXTRA_test_spatial3_api := src/physics/spatial/3d.cpp src/physics/3d/c
 -include $(wildcard examples/*/host_test.mk)
 -include $(HOST_TEST_BINS:=.d)
 
-$(BUILD_DIR)/tests/%: tests/host/%.cpp
+-include $(HOST_TRIG_OBJ:.o=.d)
+$(HOST_TRIG_OBJ): src/core/math_trig.cpp
 	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(HOST_CXXFLAGS) $(DEPFLAGS) -x c++ $< $(HOST_TEST_EXTRA_$*) -o $@
+	$(HOST_CXX) $(HOST_CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/tests/%: tests/host/%.cpp $(HOST_TRIG_OBJ)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $(DEPFLAGS) -x c++ $< $(HOST_TEST_EXTRA_$*) -x none $(HOST_TRIG_OBJ) -o $@
 	# A multi-source link overwrites the compiler's .d for each input. Merge
 	# dependencies from every input so header edits rebuild the actual test.
 	$(HOST_CXX) $(HOST_CXXFLAGS) -MM -MP -MT $@ -x c++ $< $(HOST_TEST_EXTRA_$*) > $@.d

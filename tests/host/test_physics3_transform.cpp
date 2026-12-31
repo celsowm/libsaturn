@@ -64,7 +64,7 @@ static void sync_root_and_inherit_quaternion() {
 
     CHECK(sat_transform3d_set_parent(&transforms,root,parent)==SAT_OK);
     CHECK(sat_transform3d_evaluate(&transforms,scratch,3)==SAT_OK);
-    const sat_mat4_t before=transforms.nodes[root].world;
+    const sat_affine3_t before=transforms.nodes[root].world;
     CHECK(sat_physics3_sync_sphere_transform(
         &physics,sphere_id,&transforms,root)==SAT_ERR_INVALID_ARG);
     CHECK(!transforms.pending && transforms.nodes[root].world.m[3]==before.m[3]);

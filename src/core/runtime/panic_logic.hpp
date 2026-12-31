@@ -37,6 +37,7 @@ inline const char* result_name(sat_result_t st) {
     case SAT_ERR_ALREADY_EXISTS: return "ALREADY EXISTS";
     case SAT_ERR_VERIFY_FAILED: return "VERIFY FAILED";
     case SAT_ERR_VERSION: return "VERSION";
+    case SAT_ERR_OVERFLOW: return "OVERFLOW";
     }
     return "UNKNOWN";
 }

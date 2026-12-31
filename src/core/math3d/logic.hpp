@@ -17,6 +17,7 @@
 
 #include "saturn/core.h"
 #include "saturn/math3d.h"
+#include "src/core/math_trig.hpp"
 
 namespace saturn::core::math3d {
 
@@ -24,11 +25,9 @@ namespace saturn::core::math3d {
 /* Scalar helpers                                                      */
 /* ------------------------------------------------------------------ */
 
-inline sat_fx16_t fx_mul(sat_fx16_t a, sat_fx16_t b) {
-    return static_cast<sat_fx16_t>(
-        (static_cast<int64_t>(a) * static_cast<int64_t>(b)) >> 16);
+static inline sat_fx16_t fx_mul(sat_fx16_t a, sat_fx16_t b) {
+    return sat_fx16_mul(a, b);
 }
-
 
 inline sat_fx16_t fx_from_int(int32_t v) {
     return static_cast<sat_fx16_t>(v << 16);
@@ -43,9 +42,30 @@ inline sat_fx16_t fx_abs(sat_fx16_t v) {
 }
 
 /* SH7604 DIVU register addresses, shared by synchronous and overlapped math. */
-constexpr uintptr_t kDivuDivisorAddress = 0xFFFFFF00u;
-constexpr uintptr_t kDivuDividendHighAddress = 0xFFFFFF10u;
-constexpr uintptr_t kDivuDividendLowQuotientAddress = 0xFFFFFF14u;
+constexpr uintptr_t kDivuDivisorAddress = SAT_DETAIL_DIVU_DIVISOR;
+constexpr uintptr_t kDivuControlAddress = SAT_DETAIL_DIVU_CONTROL;
+constexpr uintptr_t kDivuDividendHighAddress = SAT_DETAIL_DIVU_HIGH;
+constexpr uintptr_t kDivuDividendLowQuotientAddress = SAT_DETAIL_DIVU_LOW;
+
+inline void divu_start(int64_t num, int32_t den) {
+#if defined(__sh__)
+    sat_detail_divu_start(static_cast<uint32_t>(static_cast<uint64_t>(num) >> 32u),
+                          static_cast<uint32_t>(num), den);
+#else
+    (void)num;
+    (void)den;
+#endif
+}
+
+inline int32_t divu_finish(int64_t num, int32_t den) {
+#if defined(__sh__)
+    (void)num;
+    (void)den;
+    return sat_detail_divu_quotient();
+#else
+    return static_cast<int32_t>(num / den);
+#endif
+}
 
 /* Signed 64/32 division truncating toward zero, for a quotient the caller
  * guarantees fits in 32 bits.
@@ -57,17 +77,8 @@ constexpr uintptr_t kDivuDividendLowQuotientAddress = 0xFFFFFF14u;
  * static initialization side effects. The host build keeps
  * the plain operator, which has identical semantics. */
 inline int32_t div_s64_s32(int64_t num, int32_t den) {
-#if defined(__sh__)
-    /* SH7604 DIVU: DVSR, DVDNTH, then writing DVDNTL starts the divide and
-     * leaves the quotient in DVDNTL. */
-    *reinterpret_cast<volatile uint32_t*>(kDivuDivisorAddress) = static_cast<uint32_t>(den);
-    *reinterpret_cast<volatile uint32_t*>(kDivuDividendHighAddress) =
-        static_cast<uint32_t>(static_cast<uint64_t>(num) >> 32u);
-    *reinterpret_cast<volatile uint32_t*>(kDivuDividendLowQuotientAddress) = static_cast<uint32_t>(num);
-    return static_cast<int32_t>(*reinterpret_cast<volatile uint32_t*>(kDivuDividendLowQuotientAddress));
-#else
-    return static_cast<int32_t>(num / den);
-#endif
+    divu_start(num, den);
+    return divu_finish(num, den);
 }
 
 /* n / d for any int64 operands with d != 0, exactly as C. On the SH-2, a
@@ -86,43 +97,84 @@ inline int64_t div_s64_fast(int64_t n, int64_t d) {
     return n / d;
 }
 
-/* a / b in 16.16, truncated toward zero; 0 for b == 0. The int64 quotient is
- * kept to 32 bits as before. On the SH-2 a quotient of magnitude at most
- * INT32_MAX - 1 goes to the divider, where it cannot overflow (SH7604 10.3.3:
- * also not the two-negatives case at the maximum); a wider one keeps
- * __divdi3 and its wrap. */
-inline sat_fx16_t fx_div(sat_fx16_t a, sat_fx16_t b) {
-    if (b == 0) {
-        return 0;
-    }
-    const int64_t num = static_cast<int64_t>(a) << 16;
-#if defined(__sh__)
-    const uint64_t mag_num = num < 0 ? 0u - static_cast<uint64_t>(num) : static_cast<uint64_t>(num);
-    const uint64_t mag_den = b < 0 ? 0u - static_cast<uint64_t>(static_cast<int64_t>(b))
-                                   : static_cast<uint64_t>(b);
-    if (mag_num <= static_cast<uint64_t>(INT32_MAX - 1) * mag_den) return div_s64_s32(num, b);
-#endif
-    return static_cast<sat_fx16_t>(num / static_cast<int64_t>(b));
+static inline sat_fx16_t fx_div(sat_fx16_t a, sat_fx16_t b) {
+    return sat_fx16_div(a, b);
 }
 
-/* Exact integer square root, bit by bit. Used where the value whose root is
- * wanted is a sum of squares that only fits in 64 bits. */
-inline uint64_t isqrt64(uint64_t x) {
-    uint64_t res = 0;
-    uint64_t bit = static_cast<uint64_t>(1) << 62;
-    while (bit > x) {
-        bit >>= 2;
-    }
+/* Restoring integer square root. Start at a power of four at least as
+ * large as the highest power of four in x, then skip empty bit pairs. */
+constexpr uint32_t isqrt32(uint32_t x, uint32_t bit = 1u << 30) {
+    uint32_t root = 0;
+    while (bit > x) bit >>= 2;
     while (bit != 0) {
-        if (x >= res + bit) {
-            x -= res + bit;
-            res = (res >> 1) + bit;
+        if (x >= root + bit) {
+            x -= root + bit;
+            root = (root >> 1) + bit;
         } else {
-            res >>= 1;
+            root >>= 1;
         }
         bit >>= 2;
     }
-    return res;
+    return root;
+}
+
+/* The high half of floor(sqrt(x)) is floor(sqrt(x >> 32)). Complete
+ * the low half with 32x32 -> 64 products (DMULU.L on the SH-2). */
+inline uint32_t isqrt64(uint64_t x) {
+    const uint32_t high = static_cast<uint32_t>(x >> 32);
+    if (high == 0) return isqrt32(static_cast<uint32_t>(x));
+
+    uint32_t root = isqrt32(high, high < 0x10000u ? 1u << 14 : 1u << 30) << 16;
+    for (uint32_t bit = 1u << 15; bit != 0; bit >>= 1) {
+        const uint32_t candidate = root | bit;
+        if (static_cast<uint64_t>(candidate) * candidate <= x) root = candidate;
+    }
+    return root;
+}
+
+/* Midpoint estimates for the leading eight bits, in Q12. Generate the
+ * 512-byte table at compile time using only integer arithmetic. */
+struct RootSeeds {
+    uint16_t values[256]{};
+
+    constexpr RootSeeds() {
+        for (uint32_t i = 0; i < 256; ++i) {
+            const uint32_t midpoint = (2 * i + 1) << 23;
+            const uint32_t floor = isqrt32(midpoint);
+            values[i] = static_cast<uint16_t>(floor + (midpoint > floor * (floor + 1)));
+        }
+    }
+};
+inline constexpr RootSeeds kRootSeeds{};
+
+/* For callers that can use DIVU. The upper bound leaves room for both
+ * signed quotients, even when the midpoint estimate rounds down. */
+inline uint32_t isqrt64_divu(uint64_t n) {
+    uint32_t leading = static_cast<uint32_t>(n >> 32);
+    if (leading >= 0x30000000u) return isqrt64(n);
+
+    const bool small = leading < 64;
+    if (small) leading = static_cast<uint32_t>(n >> 16);
+    if (leading < 64) return isqrt64(n);
+
+    // Drop pairs of bits until the table index lies in [64, 255].
+    // Each pair doubles the root. The smaller window needs a net shift of -4.
+    unsigned shift = small ? 0 : 4;
+    if (leading >= (1u << 22)) { leading >>= 16; shift += 8; }
+    if (leading >= (1u << 16)) { leading >>= 10; shift += 5; }
+    if (leading >= (1u << 12)) { leading >>= 6; shift += 3; }
+    if (leading >= (1u << 10)) { leading >>= 4; shift += 2; }
+    if (leading >= (1u << 8))  { leading >>= 2; shift += 1; }
+    uint32_t root = static_cast<uint32_t>(kRootSeeds.values[leading]) << shift;
+    if (small) root >>= 4;
+
+    for (int step = 0; step < 2; ++step)
+        root = (root + div_s64_s32(static_cast<int64_t>(n), static_cast<int32_t>(root))) >> 1;
+
+    // Integer Newton steps can land on either side of the exact floor.
+    while (static_cast<uint64_t>(root) * root > n) --root;
+    while (static_cast<uint64_t>(root + 1) * (root + 1) <= n) ++root;
+    return root;
 }
 
 /* Length of a 16.16 vector, computed without ever forming a 16.16 product.
@@ -135,27 +187,25 @@ inline uint64_t isqrt64(uint64_t x) {
  *
  * Squaring in int64 keeps the sum at the 2^32 scale, so its integer square
  * root is already the 16.16 answer. */
-inline sat_fx16_t fx_len3(sat_fx16_t x, sat_fx16_t y, sat_fx16_t z) {
-    const uint64_t sum = (static_cast<int64_t>(x) * x) +
-                         (static_cast<int64_t>(y) * y) +
-                         (static_cast<int64_t>(z) * z);
-    uint64_t root = isqrt64(sum);
-    if (root > 0x7FFFFFFFu) {
-        root = 0x7FFFFFFFu;
-    }
-    return static_cast<sat_fx16_t>(root);
+inline uint64_t length_squared(sat_fx16_t x, sat_fx16_t y, sat_fx16_t z) {
+    return static_cast<uint64_t>(static_cast<int64_t>(x) * x) +
+           static_cast<uint64_t>(static_cast<int64_t>(y) * y) +
+           static_cast<uint64_t>(static_cast<int64_t>(z) * z);
 }
 
-/* sqrt of a 16.16 value, returned as 16.16 (floor).
- * For v = A * 2^16, sqrt(v << 16) = sqrt(A * 2^32) = sqrt(A) * 2^16 is the
- * 16.16 result directly. It used to take a fixed 32 Newton steps, each a
- * 64-bit software divide, where the digit-by-digit root needs no divide. */
+inline sat_fx16_t fx_len3(sat_fx16_t x, sat_fx16_t y, sat_fx16_t z) {
+    const uint32_t root = isqrt64_divu(length_squared(x, y, z));
+    return root > INT32_MAX ? INT32_MAX : static_cast<sat_fx16_t>(root);
+}
+
+/* The Q16.16 result is floor(sqrt(v << 16)). The shift can require
+ * 47 bits, even though the input and result both fit in 32 bits. */
 inline sat_fx16_t fx_sqrt(sat_fx16_t v) {
     if (v <= 0) {
         return 0;
     }
     return static_cast<sat_fx16_t>(
-        isqrt64(static_cast<uint64_t>(static_cast<uint32_t>(v)) << 16u));
+        isqrt64_divu(static_cast<uint64_t>(static_cast<uint32_t>(v)) << 16u));
 }
 
 /* ------------------------------------------------------------------ */
@@ -182,8 +232,8 @@ inline sat_vec3_t vec3_scale(const sat_vec3_t& a, sat_fx16_t s) {
     return vec3(fx_mul(a.x, s), fx_mul(a.y, s), fx_mul(a.z, s));
 }
 
-inline sat_fx16_t vec3_dot(const sat_vec3_t& a, const sat_vec3_t& b) {
-    return static_cast<sat_fx16_t>(fx_mul(a.x, b.x) + fx_mul(a.y, b.y) + fx_mul(a.z, b.z));
+static inline sat_fx16_t vec3_dot(const sat_vec3_t& a, const sat_vec3_t& b) {
+    return sat_vec3_dot(&a, &b);
 }
 
 inline sat_vec3_t vec3_cross(const sat_vec3_t& a, const sat_vec3_t& b) {
@@ -197,12 +247,112 @@ inline sat_fx16_t vec3_length(const sat_vec3_t& v) {
     return fx_len3(v.x, v.y, v.z);
 }
 
-inline sat_vec3_t vec3_normalize(const sat_vec3_t& v) {
-    const sat_fx16_t len = vec3_length(v);
-    if (len == 0) {
-        return vec3(0, 0, 0);
+/* Constant shifts let the SH-2 extract the rounded result directly. */
+struct Normalization {
+    int32_t reciprocal;
+    bool small;
+
+    sat_fx16_t operator()(sat_fx16_t value) const {
+        const int64_t product = static_cast<int64_t>(value) * reciprocal;
+        return small ? static_cast<sat_fx16_t>((product + (1 << 13)) >> 14)
+                     : static_cast<sat_fx16_t>((product + (1 << 29)) >> 30);
     }
-    return vec3(fx_div(v.x, len), fx_div(v.y, len), fx_div(v.z, len));
+};
+
+inline Normalization normalization_factor(uint64_t sum) {
+    /* Keep the reciprocal within the signed DIVU range. For tiny vectors
+     * retain 16 extra bits in the root so even {1, 1, 0} has a useful
+     * direction. For lengths above INT32_MAX halve both DIVU operands. */
+    /* A raw length of 32768 would give 2^31, one past INT32_MAX. */
+    const bool small = sum < uint64_t{32769} * 32769;
+    const uint32_t len = isqrt64_divu(small ? sum << 32 : sum);
+    const bool wide = len > INT32_MAX;
+    const int32_t divisor = static_cast<int32_t>(wide ? len >> 1 : len);
+    const int64_t numerator = wide ? int64_t{1} << 45 : int64_t{1} << 46;
+    return {div_s64_s32(numerator + divisor / 2, divisor), small};
+}
+
+inline sat_vec3_t vec3_normalize(const sat_vec3_t& v) {
+    const uint64_t sum = length_squared(v.x, v.y, v.z);
+    if (sum == 0) return vec3(0, 0, 0);
+    const auto scale = normalization_factor(sum);
+    return {scale(v.x), scale(v.y), scale(v.z)};
+}
+
+/* Quaternion rotations. The only four-component sum that wraps uint64_t
+ * is four INT32_MIN values, whose normalized components are all -0.5. */
+inline uint64_t quat_length_squared(const sat_quat_t& q) {
+    return length_squared(q.x, q.y, q.z) + static_cast<uint64_t>(static_cast<int64_t>(q.w) * q.w);
+}
+
+inline bool quat_unit(const sat_quat_t& q) {
+    constexpr uint64_t one = uint64_t{1} << 32;
+    const uint64_t sum = quat_length_squared(q);
+    return sum >= one - one / 128 && sum <= one + one / 128;
+}
+
+inline sat_quat_t quat_normalize(const sat_quat_t& q) {
+    const uint64_t sum = quat_length_squared(q);
+    if (!sum) {
+        if (q.x == INT32_MIN) return {-32768, -32768, -32768, -32768};
+        return {0, 0, 0, SAT_FX16_ONE};
+    }
+    const auto scale = normalization_factor(sum);
+    return {scale(q.x), scale(q.y), scale(q.z), scale(q.w)};
+}
+
+inline sat_quat_t quat_conjugate(const sat_quat_t& q) {
+    return {-q.x, -q.y, -q.z, q.w};
+}
+
+inline int64_t quat_dot(const sat_quat_t& a, const sat_quat_t& b) {
+    return static_cast<int64_t>(a.x) * b.x + static_cast<int64_t>(a.y) * b.y +
+           static_cast<int64_t>(a.z) * b.z + static_cast<int64_t>(a.w) * b.w;
+}
+
+inline sat_quat_t quat_multiply(const sat_quat_t& a, const sat_quat_t& b) {
+    const int64_t x = a.x, y = a.y, z = a.z, w = a.w;
+    const auto round = [](int64_t v) { return static_cast<sat_fx16_t>((v + 32768) >> 16); };
+    return {round(w * b.x + x * b.w + y * b.z - z * b.y),
+            round(w * b.y - x * b.z + y * b.w + z * b.x),
+            round(w * b.z + x * b.y - y * b.x + z * b.w),
+            round(w * b.w - x * b.x - y * b.y - z * b.z)};
+}
+
+/* Round each doubled pair of Q32 products once, after addition or subtraction. */
+inline void quat_rows(sat_fx16_t* m, const sat_quat_t& q, const sat_vec3_t* translation) {
+    const int64_t x = q.x, y = q.y, z = q.z, w = q.w;
+    const int64_t xx = x * x, yy = y * y, zz = z * z;
+    const int64_t xy = x * y, xz = x * z, yz = y * z;
+    const int64_t wx = w * x, wy = w * y, wz = w * z;
+    const auto twice = [](int64_t v) { return static_cast<sat_fx16_t>((v + 16384) >> 15); };
+    m[0] = SAT_FX16_ONE - twice(yy + zz);
+    m[1] = twice(xy - wz);
+    m[2] = twice(xz + wy);
+    m[3] = translation ? translation->x : 0;
+    m[4] = twice(xy + wz);
+    m[5] = SAT_FX16_ONE - twice(xx + zz);
+    m[6] = twice(yz - wx);
+    m[7] = translation ? translation->y : 0;
+    m[8] = twice(xz - wy);
+    m[9] = twice(yz + wx);
+    m[10] = SAT_FX16_ONE - twice(xx + yy);
+    m[11] = translation ? translation->z : 0;
+}
+
+inline bool quat_rotate_vec3(sat_vec3_t& out, const sat_quat_t& q, const sat_vec3_t& v) {
+    sat_affine3_t rotation;
+    quat_rows(rotation.m, q, nullptr);
+    const auto component = [&](int row) {
+        return (static_cast<int64_t>(rotation.m[row]) * v.x +
+                static_cast<int64_t>(rotation.m[row + 1]) * v.y +
+                static_cast<int64_t>(rotation.m[row + 2]) * v.z) >> 16;
+    };
+    const int64_t x = component(0), y = component(4), z = component(8);
+    if (x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX ||
+        z < INT32_MIN || z > INT32_MAX) return false;
+    out = {static_cast<sat_fx16_t>(x), static_cast<sat_fx16_t>(y), static_cast<sat_fx16_t>(z)};
+    return true;
 }
 
 /* Cross product that keeps its direction for edges of any length a scene is
@@ -215,7 +365,7 @@ inline sat_vec3_t vec3_normalize(const sat_vec3_t& v) {
  * products and scaling them down until they fit fixes that.
  *
  * The length is meaningless; only the direction is. That is deliberate:
- * normalising costs a square root and three 64-bit divides, and the two
+ * normalising costs a square root, a divide and three multiplies, and the two
  * things face normals are used for -- the sign of a dot product, and a dot
  * divided by the length -- do not need it. */
 inline sat_vec3_t vec3_cross_scaled(const sat_vec3_t& a, const sat_vec3_t& b) {
@@ -268,101 +418,97 @@ inline int64_t vec3_dot_raw(const sat_vec3_t& a, const sat_vec3_t& b) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Trigonometry (degrees) — Bhaskara I approximation for sine          */
+/* Trigonometry (degrees)                                            */
 /* ------------------------------------------------------------------ */
 
 inline sat_fx16_t sin_deg_fx(sat_fx16_t degrees) {
-    /* Range-reduce to [0, 360) in fixed point. */
-    constexpr int32_t k360 = 360 << 16;
-    int32_t d = degrees % k360;
-    if (d < 0) {
-        d += k360;
-    }
-
-    /* Work in [0, 180] using symmetry sin(180 - x) = sin(x). */
-    if (d > (180 << 16)) {
-        d -= k360;  /* now (-180, 0] */
-    }
-    const bool negative = d < 0;
-    if (d < 0) {
-        d = -d;
-    }
-    if (d > (90 << 16)) {
-        d = (180 << 16) - d;
-    }
-
-    /* Bhaskara I: sin(x) ~= 4x(180-x) / (40500 - x(180-x)), x in degrees. */
-    const uint32_t t = (static_cast<int64_t>(d) * ((180 << 16) - d)) >> 16;
-    const uint32_t denominator = (40500u << 16) - t;
-    const uint64_t numerator = static_cast<uint64_t>(t) << 18;
-    /* Scale both operands by 2^-15. The numerator scales exactly, while
-     * rounding the denominator (at least 64800 after scaling) can move
-     * the quotient by less than one unit. Correct the 32-bit divide with
-     * the original operands to recover the exact truncated result. */
-    uint32_t result = (t << 3) / ((denominator + (1u << 14)) >> 15);
-    const uint64_t covered = static_cast<uint64_t>(result) * denominator;
-    if (covered > numerator) {
-        --result;
-    } else if (numerator - covered >= denominator) {
-        ++result;
-    }
-    return negative ? -static_cast<int32_t>(result) : static_cast<int32_t>(result);
+    return trig::sin16(trig::angle_from_degrees(degrees));
 }
 
 inline sat_fx16_t cos_deg_fx(sat_fx16_t degrees) {
-    return sin_deg_fx(static_cast<sat_fx16_t>(degrees + (90 << 16)));
+    return trig::cos16(trig::angle_from_degrees(degrees));
+}
+
+inline void sincos_deg_fx(sat_fx16_t degrees, sat_fx16_t* sine, sat_fx16_t* cosine) {
+    trig::sincos16(trig::angle_from_degrees(degrees), sine, cosine);
 }
 
 inline sat_fx16_t tan_deg_fx(sat_fx16_t degrees) {
-    const sat_fx16_t c = cos_deg_fx(degrees);
-    if (c == 0) {
-        return 0;
-    }
-    return fx_div(sin_deg_fx(degrees), c);
+    sat_fx16_t s, c;
+    sincos_deg_fx(degrees, &s, &c);
+    return c == 0 ? 0 : fx_div(s, c);
 }
 
 /* ------------------------------------------------------------------ */
 /* Matrix helpers                                                      */
 /* ------------------------------------------------------------------ */
 
-inline void mat4_identity(sat_fx16_t* m) {
-    for (int i = 0; i < 16; ++i) {
-        m[i] = 0;
-    }
-    m[0] = SAT_FX16_ONE;
-    m[5] = SAT_FX16_ONE;
-    m[10] = SAT_FX16_ONE;
+static_assert(sizeof(sat_affine3_t) == 48);
+
+inline bool is_affine(const sat_fx16_t* m) {
+    return m[12] == 0 && m[13] == 0 && m[14] == 0 && m[15] == SAT_FX16_ONE;
+}
+
+inline void set_affine_row(sat_fx16_t* m) {
+    m[12] = m[13] = m[14] = 0;
     m[15] = SAT_FX16_ONE;
 }
 
-inline void mat4_multiply(sat_fx16_t* out, const sat_fx16_t* a, const sat_fx16_t* b) {
-    sat_fx16_t tmp[16];
-    const bool affine_a=a[12]==0 && a[13]==0 && a[14]==0 && a[15]==SAT_FX16_ONE;
-    const bool affine_b=b[12]==0 && b[13]==0 && b[14]==0 && b[15]==SAT_FX16_ONE;
-    if (affine_a && affine_b) {
-        /* Affine products have no fourth spatial term, and their bottom row
-         * is invariant. Preserve the generic per-product rounding order. */
-        for (int row=0;row<3;++row) {
-            for (int col=0;col<3;++col) {
-                sat_fx16_t acc=0;
-                for (int k=0;k<3;++k)
-                    acc=static_cast<sat_fx16_t>(
-                        acc+fx_mul(a[row*4+k],b[k*4+col]));
-                tmp[row*4+col]=acc;
+inline void affine_identity(sat_fx16_t* m) {
+    for (int i = 0; i < 12; ++i) m[i] = 0;
+    m[0] = m[5] = m[10] = SAT_FX16_ONE;
+}
+
+inline void mat4_identity(sat_fx16_t* m) {
+    affine_identity(m);
+    set_affine_row(m);
+}
+
+#if defined(__sh__)
+extern "C" void sat_affine_compose_sh2(
+    sat_fx16_t* out, const sat_fx16_t* a, const sat_fx16_t* b);
+#endif
+
+/* Both layouts share their first three rows. The leaf writes only those
+ * rows and needs disjoint output. Accumulate modulo 2^64 so even a sum
+ * outside signed int64 has the same bits 16..47 as the SH-2 accumulator. */
+inline void affine_product(sat_fx16_t* out, const sat_fx16_t* a, const sat_fx16_t* b) {
+#if defined(__sh__)
+    sat_affine_compose_sh2(out, a, b);
+#else
+    for (int row = 0; row < 3; ++row) {
+        const sat_fx16_t* lhs = a + row * 4;
+        for (int col = 0; col < 4; ++col) {
+            uint64_t sum = 0;
+            for (int k = 0; k < 3; ++k) {
+                const int64_t product = static_cast<int64_t>(lhs[k]) * b[k * 4 + col];
+                sum += static_cast<uint64_t>(product);
             }
-            sat_fx16_t translation=0;
-            for (int k=0;k<3;++k)
-                translation=static_cast<sat_fx16_t>(
-                    translation+fx_mul(a[row*4+k],b[k*4+3]));
-            tmp[row*4+3]=static_cast<sat_fx16_t>(translation+a[row*4+3]);
+            uint32_t result = static_cast<uint32_t>(sum >> 16);
+            if (col == 3) result += static_cast<uint32_t>(lhs[3]);
+            out[row * 4 + col] = static_cast<sat_fx16_t>(result);
         }
-        tmp[12]=0;
-        tmp[13]=0;
-        tmp[14]=0;
-        tmp[15]=SAT_FX16_ONE;
-        for (int i=0;i<16;++i) out[i]=tmp[i];
+    }
+#endif
+}
+
+inline void affine_multiply(sat_fx16_t* out, const sat_fx16_t* a, const sat_fx16_t* b) {
+    if (out != a && out != b) {
+        affine_product(out, a, b);
         return;
     }
+    sat_affine3_t tmp;
+    affine_product(tmp.m, a, b);
+    for (int i = 0; i < 12; ++i) out[i] = tmp.m[i];
+}
+
+inline void mat4_multiply(sat_fx16_t* out, const sat_fx16_t* a, const sat_fx16_t* b) {
+    if (is_affine(a) && is_affine(b)) {
+        affine_multiply(out, a, b);
+        set_affine_row(out);
+        return;
+    }
+    sat_fx16_t tmp[16];
     for (int row = 0; row < 4; ++row) {
         for (int col = 0; col < 4; ++col) {
             sat_fx16_t acc = 0;
@@ -393,8 +539,8 @@ inline void mat4_scale(sat_fx16_t* m, sat_fx16_t sx, sat_fx16_t sy, sat_fx16_t s
 }
 
 inline void mat4_rotate_x(sat_fx16_t* m, sat_fx16_t degrees) {
-    const sat_fx16_t s = sin_deg_fx(degrees);
-    const sat_fx16_t c = cos_deg_fx(degrees);
+    sat_fx16_t s, c;
+    sincos_deg_fx(degrees, &s, &c);
     mat4_identity(m);
     m[5] = c;
     m[6] = static_cast<sat_fx16_t>(-s);
@@ -403,8 +549,8 @@ inline void mat4_rotate_x(sat_fx16_t* m, sat_fx16_t degrees) {
 }
 
 inline void mat4_rotate_y(sat_fx16_t* m, sat_fx16_t degrees) {
-    const sat_fx16_t s = sin_deg_fx(degrees);
-    const sat_fx16_t c = cos_deg_fx(degrees);
+    sat_fx16_t s, c;
+    sincos_deg_fx(degrees, &s, &c);
     mat4_identity(m);
     m[0] = c;
     m[2] = s;
@@ -413,8 +559,8 @@ inline void mat4_rotate_y(sat_fx16_t* m, sat_fx16_t degrees) {
 }
 
 inline void mat4_rotate_z(sat_fx16_t* m, sat_fx16_t degrees) {
-    const sat_fx16_t s = sin_deg_fx(degrees);
-    const sat_fx16_t c = cos_deg_fx(degrees);
+    sat_fx16_t s, c;
+    sincos_deg_fx(degrees, &s, &c);
     mat4_identity(m);
     m[0] = c;
     m[1] = static_cast<sat_fx16_t>(-s);
@@ -461,26 +607,10 @@ inline void mat4_look_at(
     sat_fx16_t cx, sat_fx16_t cy, sat_fx16_t cz,
     sat_fx16_t ux, sat_fx16_t uy, sat_fx16_t uz
 ) {
-    sat_fx16_t fx = cx - ex;
-    sat_fx16_t fy = cy - ey;
-    sat_fx16_t fz = cz - ez;
-    const sat_fx16_t flen = fx_len3(fx, fy, fz);
-    if (flen != 0) {
-        fx = fx_div(fx, flen);
-        fy = fx_div(fy, flen);
-        fz = fx_div(fz, flen);
-    }
-
-    /* s = f x up */
-    sat_fx16_t sx = fx_mul(fy, uz) - fx_mul(fz, uy);
-    sat_fx16_t sy = fx_mul(fz, ux) - fx_mul(fx, uz);
-    sat_fx16_t sz = fx_mul(fx, uy) - fx_mul(fy, ux);
-    const sat_fx16_t slen = fx_len3(sx, sy, sz);
-    if (slen != 0) {
-        sx = fx_div(sx, slen);
-        sy = fx_div(sy, slen);
-        sz = fx_div(sz, slen);
-    }
+    const sat_vec3_t f = vec3_normalize(vec3(cx - ex, cy - ey, cz - ez));
+    const sat_vec3_t s = vec3_normalize(vec3_cross(f, vec3(ux, uy, uz)));
+    const sat_fx16_t fx = f.x, fy = f.y, fz = f.z;
+    const sat_fx16_t sx = s.x, sy = s.y, sz = s.z;
 
     /* u = s x f */
     const sat_fx16_t ux2 = fx_mul(sy, fz) - fx_mul(sz, fy);

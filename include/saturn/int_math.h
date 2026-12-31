@@ -3,6 +3,36 @@
 
 #include <stdint.h>
 
+#include "saturn/core.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Signed 64/32 division. Initialize with {0} before the first start.
+ * Each SH-2 has one divider. Finish on the same CPU before starting another
+ * division or calling code that uses the divider, including interrupt handlers.
+ * Independent arithmetic can run between start and finish. The host computes
+ * the result at finish. */
+typedef struct sat_divu {
+    int64_t dividend;
+    int32_t divisor;
+} sat_divu_t;
+
+/* Starts the operation. A zero divisor is invalid. A pending operation
+ * on this object returns SAT_ERR_BUSY. */
+sat_result_t sat_divu_start(sat_divu_t* op, int64_t dividend, int32_t divisor);
+
+/* Waits for completion and consumes the operation. The quotient truncates
+ * toward zero and the optional remainder has the dividend's sign.
+ * SAT_ERR_OVERFLOW leaves both outputs untouched. Invalid arguments leave
+ * a pending operation available for retry. */
+sat_result_t sat_divu_finish(sat_divu_t* op, int32_t* quotient, int32_t* remainder);
+
+#ifdef __cplusplus
+}
+#endif
+
 /* Floor division by 2^bits, preserving the input width and sign. Counts at
  * least as large as the width return -1 for negative inputs and 0 otherwise.
  * No allocation, runtime initialization, division unit or target API is used.

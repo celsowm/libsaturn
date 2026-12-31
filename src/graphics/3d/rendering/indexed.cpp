@@ -677,22 +677,26 @@ inline bool valid_tiled_regions(const sat_indexed_tiled_quad3_t* regions) {
 /* Point (col/n, row/n) of the bilinear patch over quad corners TL, TR, BR,
  * BL. Shared cell edges evaluate the same (col,row), so cells tile without
  * cracks. */
-sat_vec3_t grid_point(const sat_quad3_t& q,uint8_t n,uint8_t col,uint8_t row) {
+template<unsigned n>
+sat_vec3_t grid_point(const sat_quad3_t& q,uint8_t col,uint8_t row) {
+    /* Form the weights once for all axes. Each fits in a word, so even
+     * at the limits of Q16.16 the SH-2 needs only 32x32 products. */
+    const int32_t a=(n-col)*(n-row),b=col*(n-row),c=col*row,d=(n-col)*row;
     auto axis=[&](sat_fx16_t tl,sat_fx16_t tr,sat_fx16_t br,sat_fx16_t bl) {
-        const int64_t top=static_cast<int64_t>(tl)*(n-col)+
-                          static_cast<int64_t>(tr)*col;
-        const int64_t bottom=static_cast<int64_t>(bl)*(n-col)+
-                             static_cast<int64_t>(br)*col;
-        /* n*n is 4, 16 or 64: an exact truncating shift, not a 64-bit
-         * division call. */
-        const int64_t sum=top*(n-row)+bottom*row;
-        const unsigned shift=n==2u?2u:n==4u?4u:6u;
-        return static_cast<sat_fx16_t>(sum<0?-((-sum)>>shift):(sum>>shift));
+        const int64_t sum=static_cast<int64_t>(tl)*a+static_cast<int64_t>(tr)*b+
+                          static_cast<int64_t>(br)*c+static_cast<int64_t>(bl)*d;
+        return static_cast<sat_fx16_t>(sum/(n*n));
     };
     return sat_vec3_t{
         axis(q.v[0].x,q.v[1].x,q.v[2].x,q.v[3].x),
         axis(q.v[0].y,q.v[1].y,q.v[2].y,q.v[3].y),
         axis(q.v[0].z,q.v[1].z,q.v[2].z,q.v[3].z)};
+}
+
+sat_vec3_t grid_point(const sat_quad3_t& q,uint8_t n,uint8_t col,uint8_t row) {
+    if(n==8u) return grid_point<8>(q,col,row);
+    if(n==4u) return grid_point<4>(q,col,row);
+    return grid_point<2>(q,col,row);
 }
 
 /* A grid of n x n cells shares (n+1)^2 corners; each corner's point, near
@@ -725,12 +729,16 @@ sat_result_t draw_tiled_grid(const sat_quad3_t& quad,const sat_indexed_solid_ren
     const sat_video_config_t& cfg=saturn::core::g_state.config;
     const bool shared_projection=saturn::core::g_state.initialized;
     for(uint8_t i=0u;i<n*n;++i) {
-        const uint8_t row=static_cast<uint8_t>(i/n),col=static_cast<uint8_t>(i%n);
+        const uint8_t row=static_cast<uint8_t>(i>>(n==8u?3u:n==4u?2u:1u));
+        const uint8_t col=static_cast<uint8_t>(i&(n-1u));
         const uint8_t corner[4]={
             static_cast<uint8_t>(row*side+col),
             static_cast<uint8_t>(row*side+col+1u),
             static_cast<uint8_t>((row+1u)*side+col+1u),
             static_cast<uint8_t>((row+1u)*side+col)};
+        /* A cell wholly behind the near plane has no clipped fill either. */
+        if(!in_front[corner[0]] && !in_front[corner[1]] &&
+           !in_front[corner[2]] && !in_front[corner[3]]) continue;
         const sat_vdp1_texture_t* texture=tiled_cell(regions,i);
         bool drawn=false;
         bool visible=in_front[corner[0]] && in_front[corner[1]] &&
@@ -843,6 +851,8 @@ extern "C" sat_result_t sat_draw_indexed_tiled_quad3(
     const bool fill=regions->cell_rgb555!=nullptr &&
                     params->color_calc_slot==SAT_INDEXED_SOLID_OPAQUE &&
                     (params->sprite_flags & SAT_SPRITE_FLAG_MESH)==0u;
+    if(regions->grid!=0u)
+        return draw_tiled_grid(*quad,params,*regions,n,fill,out_submitted);
     const sat_vec3_t ab=tile_midpoint(quad->v[0],quad->v[1]);
     const sat_vec3_t bc=tile_midpoint(quad->v[1],quad->v[2]);
     const sat_vec3_t cd=tile_midpoint(quad->v[2],quad->v[3]);
@@ -854,21 +864,8 @@ extern "C" sat_result_t sat_draw_indexed_tiled_quad3(
         {{da,center,cd,quad->v[3]}}, /* BL */
         {{center,bc,quad->v[2],cd}}  /* BR */
     };
-    if(regions->grid!=0u && params->width>=2u && params->height>=2u &&
-       params->width<=2048u && params->height<=2048u)
-        return draw_tiled_grid(*quad,params,*regions,n,fill,out_submitted);
-    for(uint8_t i=0u;i<n*n;++i) {
-        const uint8_t row=static_cast<uint8_t>(i/n),col=static_cast<uint8_t>(i%n);
-        sat_quad3_t cell;
-        if(regions->grid==0u) {
-            cell=quadrant[i];
-        } else {
-            cell.v[0]=grid_point(*quad,n,col,row);
-            cell.v[1]=grid_point(*quad,n,static_cast<uint8_t>(col+1u),row);
-            cell.v[2]=grid_point(*quad,n,static_cast<uint8_t>(col+1u),
-                                 static_cast<uint8_t>(row+1u));
-            cell.v[3]=grid_point(*quad,n,col,static_cast<uint8_t>(row+1u));
-        }
+    for(uint8_t i=0u;i<4u;++i) {
+        const sat_quad3_t& cell=quadrant[i];
         drawn=0u;
         st=sat_draw_indexed_textured_quad3(
             &cell,params,tiled_cell(*regions,i),&drawn);

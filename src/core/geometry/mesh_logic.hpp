@@ -26,7 +26,7 @@ using saturn::core::math3d::cos_deg_fx;
 using saturn::core::math3d::fx_div;
 using saturn::core::math3d::fx_from_int;
 using saturn::core::math3d::fx_mul;
-using saturn::core::math3d::sin_deg_fx;
+using saturn::core::math3d::sincos_deg_fx;
 using saturn::core::math3d::vec3;
 using saturn::core::math3d::vec3_cross_scaled;
 using saturn::core::math3d::vec3_dot_raw;
@@ -660,15 +660,19 @@ inline sat_result_t build_sphere(
      * outside. */
     for (uint16_t i = 0; i <= r; ++i) {
         const sat_fx16_t theta = fx_div(fx_from_int(180 * i), fx_from_int(r));
-        const sat_fx16_t y = fx_mul(radius, cos_deg_fx(theta));
-        const sat_fx16_t ring_r = fx_mul(radius, sin_deg_fx(theta));
+        sat_fx16_t sin_theta, cos_theta;
+        sincos_deg_fx(theta, &sin_theta, &cos_theta);
+        const sat_fx16_t y = fx_mul(radius, cos_theta);
+        const sat_fx16_t ring_r = fx_mul(radius, sin_theta);
         for (uint16_t j = 0; j < s; ++j) {
             const sat_fx16_t phi = fx_div(fx_from_int(360 * j), fx_from_int(s));
+            sat_fx16_t sin_phi, cos_phi;
+            sincos_deg_fx(phi, &sin_phi, &cos_phi);
             add_vertex(
                 mesh,
-                center.x + fx_mul(ring_r, sin_deg_fx(phi)),
+                center.x + fx_mul(ring_r, sin_phi),
                 center.y + y,
-                center.z + fx_mul(ring_r, cos_deg_fx(phi)),
+                center.z + fx_mul(ring_r, cos_phi),
                 nullptr);
         }
     }
@@ -748,15 +752,19 @@ inline sat_result_t build_sphere_wedge(
 
     for (i = 0; i <= r; ++i) {
         const sat_fx16_t theta = fx_div(fx_from_int(180 * i), fx_from_int(r));
-        const sat_fx16_t y = fx_mul(radius, cos_deg_fx(theta));
-        const sat_fx16_t ring_r = fx_mul(radius, sin_deg_fx(theta));
+        sat_fx16_t sin_theta, cos_theta;
+        sincos_deg_fx(theta, &sin_theta, &cos_theta);
+        const sat_fx16_t y = fx_mul(radius, cos_theta);
+        const sat_fx16_t ring_r = fx_mul(radius, sin_theta);
         for (j = 0; j < s; ++j) {
             const sat_fx16_t phi = fx_div(fx_from_int(360 * j), fx_from_int(s));
+            sat_fx16_t sin_phi, cos_phi;
+            sincos_deg_fx(phi, &sin_phi, &cos_phi);
             add_vertex(
                 mesh,
-                center.x + fx_mul(ring_r, sin_deg_fx(phi)),
+                center.x + fx_mul(ring_r, sin_phi),
                 center.y + y,
-                center.z + fx_mul(ring_r, cos_deg_fx(phi)),
+                center.z + fx_mul(ring_r, cos_phi),
                 nullptr);
         }
     }
@@ -840,14 +848,18 @@ inline sat_result_t build_cylinder(
 
     for (uint16_t j = 0; j < s; ++j) {
         const sat_fx16_t phi = fx_div(fx_from_int(360 * j), fx_from_int(s));
-        const sat_fx16_t x = center.x + fx_mul(radius, sin_deg_fx(phi));
-        const sat_fx16_t z = center.z + fx_mul(radius, cos_deg_fx(phi));
+        sat_fx16_t sin_phi, cos_phi;
+        sincos_deg_fx(phi, &sin_phi, &cos_phi);
+        const sat_fx16_t x = center.x + fx_mul(radius, sin_phi);
+        const sat_fx16_t z = center.z + fx_mul(radius, cos_phi);
         add_vertex(mesh, x, center.y + half_height, z, nullptr);
     }
     for (uint16_t j = 0; j < s; ++j) {
         const sat_fx16_t phi = fx_div(fx_from_int(360 * j), fx_from_int(s));
-        const sat_fx16_t x = center.x + fx_mul(radius, sin_deg_fx(phi));
-        const sat_fx16_t z = center.z + fx_mul(radius, cos_deg_fx(phi));
+        sat_fx16_t sin_phi, cos_phi;
+        sincos_deg_fx(phi, &sin_phi, &cos_phi);
+        const sat_fx16_t x = center.x + fx_mul(radius, sin_phi);
+        const sat_fx16_t z = center.z + fx_mul(radius, cos_phi);
         add_vertex(mesh, x, center.y - half_height, z, nullptr);
     }
     uint16_t top_hub = 0;

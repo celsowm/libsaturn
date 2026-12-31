@@ -506,8 +506,7 @@ static void move_camera(const fighter_t* f, unsigned elapsed) {
         turn = (int16_t)(turn - turn / 16);
         view.distance += (wanted - view.distance) / 16;
     }
-    view.sine = sat_sin16(yaw);
-    view.cosine = sat_cos16(yaw);
+    sat_sincos16(yaw, &view.sine, &view.cosine);
 
     const int32_t middle_x = f[0].x + ox / 2, middle_z = f[0].z + oz / 2;
     for (int i = 0; i < 2; ++i) {

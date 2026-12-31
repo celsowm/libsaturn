@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 #include "saturn/core.h"
+#include "saturn/detail/divu.h"
+#include "saturn/math_trig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,18 +27,56 @@ typedef struct sat_vec4 {
     sat_fx16_t w;
 } sat_vec4_t;
 
+/* Right-handed rotation, vector part xyz and scalar part w in Q16.16. */
+typedef struct sat_quat {
+    sat_fx16_t x, y, z, w;
+} sat_quat_t;
+
 /* Row-major 4x4 matrix: element (row, col) at m[row * 4 + col]. */
 typedef struct sat_mat4 {
     sat_fx16_t m[16];
 } sat_mat4_t;
+
+/* Row-major 3x4 affine matrix. Translation occupies m[3], m[7], m[11].
+ * The implicit fourth row is [0, 0, 0, SAT_FX16_ONE]. */
+typedef struct sat_affine3 {
+    sat_fx16_t m[12];
+} sat_affine3_t;
 
 /* ------------------------------------------------------------------ */
 /* Scalar helpers                                                      */
 /* ------------------------------------------------------------------ */
 sat_fx16_t sat_fx16_from_int(int32_t v);
 int32_t sat_fx16_to_int(sat_fx16_t v);
-sat_fx16_t sat_fx16_mul(sat_fx16_t a, sat_fx16_t b);
-sat_fx16_t sat_fx16_div(sat_fx16_t a, sat_fx16_t b);
+/* Round the signed product down to Q16.16 and wrap to 32 bits. */
+static inline sat_fx16_t sat_fx16_mul(sat_fx16_t a, sat_fx16_t b) {
+    return (sat_fx16_t)(((int64_t)a * b) >> 16);
+}
+
+/* Truncate toward zero, wrapping to 32 bits. A zero divisor returns zero. */
+static inline sat_fx16_t sat_fx16_div(sat_fx16_t a, sat_fx16_t b) {
+#if defined(__sh__)
+    /* Divisors outside [-ONE, ONE] guarantee a signed 32-bit quotient.
+     * For smaller divisors, compare the magnitudes before starting DIVU. */
+    if (__builtin_expect((uint32_t)b + 65536u <= 131072u, 0)) {
+        if (!b) return 0;
+        const uint32_t dividend = a < 0 ? 0u - (uint32_t)a : (uint32_t)a;
+        const uint32_t divisor = b < 0 ? 0u - (uint32_t)b : (uint32_t)b;
+        /* Keep the magnitude below INT32_MAX, including the two-negative
+         * overflow case in SH7604 section 10.3.3. */
+        const uint32_t limit = (divisor << 15) - (divisor > 32768u);
+        if (dividend >= limit)
+            return (sat_fx16_t)(((int64_t)a * SAT_FX16_ONE) / b);
+    }
+    sat_detail_divu_start((uint32_t)(a >> 16), (uint32_t)a << 16, b);
+    return sat_detail_divu_quotient();
+#else
+    return b ? (sat_fx16_t)(((int64_t)a * SAT_FX16_ONE) / b) : 0;
+#endif
+}
+
+/* Exact floor for positive Q16.16 inputs, zero otherwise. On SH-2 the
+ * square root, vector length and normalization may use the divider. */
 sat_fx16_t sat_fx16_sqrt(sat_fx16_t v);
 
 /* A 16.16 value carries no more information negated than an int32_t does, so
@@ -46,15 +86,15 @@ static inline sat_fx16_t sat_fx16_abs(sat_fx16_t v) {
     return (v < 0) ? -v : v;
 }
 
-/* Angles in degrees. */
+/* Q16.16 degrees round to the nearest binary angle, with ties away from
+ * zero. Sine and cosine interpolate the shared 256-entry table. */
 sat_fx16_t sat_sin_deg(sat_fx16_t degrees);
 sat_fx16_t sat_cos_deg(sat_fx16_t degrees);
 sat_fx16_t sat_tan_deg(sat_fx16_t degrees);
+/* Both outputs are optional, as in sat_sincos16. */
+void sat_sincos_deg(sat_fx16_t degrees, sat_fx16_t* sine, sat_fx16_t* cosine);
 
-/* sat_sin_deg / sat_cos_deg of a whole number of degrees, from a 360-entry
- * table filled on first use, so animation loops that step by whole degrees
- * pay a lookup instead of the rational approximation. Any integer is
- * accepted and wraps. Results equal sat_sin_deg(degrees << 16) exactly. */
+/* Whole degrees wrap over a full turn and use the same interpolation. */
 sat_fx16_t sat_sin_deg_whole(int32_t degrees);
 sat_fx16_t sat_cos_deg_whole(int32_t degrees);
 
@@ -70,7 +110,37 @@ void sat_vec3_set(sat_vec3_t* out, sat_fx16_t x, sat_fx16_t y, sat_fx16_t z);
 void sat_vec3_add(sat_vec3_t* out, const sat_vec3_t* a, const sat_vec3_t* b);
 void sat_vec3_sub(sat_vec3_t* out, const sat_vec3_t* a, const sat_vec3_t* b);
 void sat_vec3_scale(sat_vec3_t* out, const sat_vec3_t* a, sat_fx16_t s);
-sat_fx16_t sat_vec3_dot(const sat_vec3_t* a, const sat_vec3_t* b);
+/* Round the sum of all three products down once. The result wraps to
+ * signed Q16.16 and is zero for a null input. */
+static inline sat_fx16_t sat_vec3_dot(const sat_vec3_t* a, const sat_vec3_t* b) {
+    if (!a || !b) return 0;
+#if defined(__sh__)
+    uint32_t sr;
+    __asm__ volatile("stc sr,%0" : "=r"(sr));
+    if (__builtin_expect((sr & 2u) == 0, 1)) {
+        /* Separate post-increment registers are required even for a == b. */
+        uint32_t high, low;
+        __asm__ volatile(
+            "clrmac\n\t"
+            "mac.l @%0+,@%1+\n\t"
+            "mac.l @%0+,@%1+\n\t"
+            "mac.l @%0+,@%1+\n\t"
+            "sts mach,%2\n\t"
+            "sts macl,%3\n\t"
+            "xtrct %2,%3"
+            : "+&r"(a), "+&r"(b), "=&r"(high), "=&r"(low)
+            :
+            : "mach", "macl", "memory");
+        return (sat_fx16_t)low;
+    }
+#endif
+    /* With saturation enabled, use the same full-width sum as the host.
+     * Unsigned accumulation retains bits 16..47 even on signed overflow. */
+    const uint64_t sum = (uint64_t)((int64_t)a->x * b->x) +
+                         (uint64_t)((int64_t)a->y * b->y) +
+                         (uint64_t)((int64_t)a->z * b->z);
+    return (sat_fx16_t)(sum >> 16);
+}
 
 /* Right-handed cross product: out = a x b. */
 void sat_vec3_cross(sat_vec3_t* out, const sat_vec3_t* a, const sat_vec3_t* b);
@@ -82,9 +152,51 @@ sat_fx16_t sat_vec3_length(const sat_vec3_t* v);
 void sat_vec3_normalize(sat_vec3_t* out, const sat_vec3_t* v);
 
 /* ------------------------------------------------------------------ */
+/* Quaternion rotations                                                */
+/* ------------------------------------------------------------------ */
+/* Outputs may alias inputs of the same type. Rotation operations require
+ * unit quaternions (squared length within 1/128 of one). Invalid arguments
+ * leave the output untouched. */
+sat_result_t sat_quat_identity(sat_quat_t* out);
+/* Accepts any Q16.16 components. Zero becomes identity. */
+sat_result_t sat_quat_normalize(sat_quat_t* out, const sat_quat_t* q);
+/* Normalizes the axis internally. A zero axis is invalid. */
+sat_result_t sat_quat_from_axis_angle(
+    sat_quat_t* out, const sat_vec3_t* axis, sat_fx16_t degrees);
+/* The conjugate inverts a unit rotation. */
+sat_result_t sat_quat_conjugate(sat_quat_t* out, const sat_quat_t* q);
+/* Hamilton product a * b applies b first, then a. */
+sat_result_t sat_quat_multiply(sat_quat_t* out, const sat_quat_t* a, const sat_quat_t* b);
+/* Shortest-arc normalized linear interpolation. Clamps t to [0, ONE]. */
+sat_result_t sat_quat_nlerp(
+    sat_quat_t* out, const sat_quat_t* a, const sat_quat_t* b, sat_fx16_t t);
+/* Returns SAT_ERR_OVERFLOW if a rotated component falls outside Q16.16. */
+sat_result_t sat_quat_rotate_vec3(sat_vec3_t* out, const sat_quat_t* q, const sat_vec3_t* v);
+/* A null translation produces a pure rotation. */
+sat_result_t sat_quat_to_affine3(
+    sat_affine3_t* out, const sat_quat_t* q, const sat_vec3_t* translation);
+sat_result_t sat_quat_to_mat4(
+    sat_mat4_t* out, const sat_quat_t* q, const sat_vec3_t* translation);
+
+/* ------------------------------------------------------------------ */
 /* Matrix construction / math                                          */
 /* ------------------------------------------------------------------ */
+sat_result_t sat_affine3_identity(sat_affine3_t* out);
+/* Rejects a non-affine fourth row before writing to out. */
+sat_result_t sat_affine3_from_mat4(sat_affine3_t* out, const sat_mat4_t* matrix);
+sat_result_t sat_affine3_to_mat4(sat_mat4_t* out, const sat_affine3_t* matrix);
+/* Computes a * b, rounding each sum of three products down once before
+ * adding the parent translation. Results wrap to Q16.16. The output may
+ * alias either or both inputs. */
+sat_result_t sat_affine3_multiply(
+    sat_affine3_t* out, const sat_affine3_t* a, const sat_affine3_t* b);
+/* Applies the linear part and translation. Supports in-place transforms. */
+sat_result_t sat_affine3_transform_point(
+    sat_vec3_t* out, const sat_affine3_t* matrix, const sat_vec3_t* point);
+
 sat_result_t sat_mat4_identity(sat_mat4_t* out);
+/* Two affine inputs use sat_affine3_multiply rounding. General 4x4
+ * multiplication rounds each product down before summation. */
 sat_result_t sat_mat4_multiply(sat_mat4_t* out, const sat_mat4_t* a, const sat_mat4_t* b);
 sat_result_t sat_mat4_translate(sat_mat4_t* out, sat_fx16_t tx, sat_fx16_t ty, sat_fx16_t tz);
 sat_result_t sat_mat4_scale(sat_mat4_t* out, sat_fx16_t sx, sat_fx16_t sy, sat_fx16_t sz);

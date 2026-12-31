@@ -189,7 +189,8 @@ extern "C" sat_result_t sat_vdp2_floor_from_yaw(const sat_vdp2_floor_t* floor,
     if (dx <= 0 || dx >= 4 * kOne) return SAT_ERR_UNSUPPORTED;
     const int64_t x_start = half_w * (kOne - dx);
     if (x_start >= 4096 * kOne || x_start < -4096 * kOne) return SAT_ERR_UNSUPPORTED;
-    const int64_t s = sat_sin16(camera->yaw), c = sat_cos16(camera->yaw);
+    sat_fx16_t s, c;
+    sat_sincos16(camera->yaw, &s, &c);
     /* World x and z of the screen's right axis and of the view direction. */
     const int64_t screen[4] = {c, -s, -s, -c};
     *params = sat_vdp2_rotation_params_t{};

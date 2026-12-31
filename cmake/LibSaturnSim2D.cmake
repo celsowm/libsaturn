@@ -16,6 +16,8 @@ set(LIBSATURN_SIM2D_FILES
     src/core/math2d/api.cpp
     src/core/math2d/logic.hpp
     src/core/math2d/tables.hpp
+    src/core/math_trig.cpp
+    src/core/math_trig.hpp
     src/core/math3d/logic.hpp
     src/core/task/task.cpp
     src/graphics/2d/sprites/clip.cpp

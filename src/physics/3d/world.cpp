@@ -7,6 +7,9 @@
 namespace {
 using V=sat_vec3_t;
 using F=sat_fx16_t;
+using saturn::core::math3d::quat_conjugate;
+using saturn::core::math3d::quat_normalize;
+using saturn::core::math3d::quat_rotate_vec3;
 bool valid(const sat_physics3_world_t* w) {
     return w && w->actors && w->capacity && w->count<=w->capacity &&
         w->max_substeps && w->max_substeps<=64 && w->iterations && w->iterations<=8;
@@ -95,21 +98,9 @@ void rotate_sphere(sat_physics3_actor_t& a,uint16_t steps) {
     const int64_t z=(int64_t)mul(omega.x,q.y)-mul(omega.y,q.x)+mul(omega.z,q.w);
     const int64_t w=-(int64_t)mul(omega.x,q.x)-mul(omega.y,q.y)-mul(omega.z,q.z);
     const int64_t divisor=2u*steps;
-    const int64_t next_x=(int64_t)q.x+x/divisor;
-    const int64_t next_y=(int64_t)q.y+y/divisor;
-    const int64_t next_z=(int64_t)q.z+z/divisor;
-    const int64_t next_w=(int64_t)q.w+w/divisor;
-    const uint64_t length2=(uint64_t)(next_x*next_x)+
-        (uint64_t)(next_y*next_y)+(uint64_t)(next_z*next_z)+
-        (uint64_t)(next_w*next_w);
-    const uint64_t length=saturn::core::math3d::isqrt64(length2);
-    if(!length||length>INT32_MAX)return;
-    const int32_t n=(int32_t)length;
-    const auto normalized=[&](int64_t component)->F {
-        return (F)saturn::core::math3d::div_s64_s32(component<<16,n);
-    };
-    a.orientation={normalized(next_x),normalized(next_y),
-                   normalized(next_z),normalized(next_w)};
+    a.orientation=quat_normalize({
+        (F)(q.x+x/divisor),(F)(q.y+y/divisor),
+        (F)(q.z+z/divisor),(F)(q.w+w/divisor)});
 }
 /* Same finite, corner-aware swept sphere vs mesh primitive used for ramps:
  * represent the moving AABB as six convex quads at the beginning of the
@@ -226,46 +217,19 @@ bool q_unit(sat_physics3_quat_t q){
     const int64_t length=(int64_t)saturn::core::math3d::isqrt64(square);
     return ab(length-SAT_FX16_ONE)<=128;
 }
-sat_physics3_quat_t q_inverse(sat_physics3_quat_t q){
-    return {-q.x,-q.y,-q.z,q.w};
-}
-bool q_rotate(sat_physics3_quat_t q,V p,V& out){
-    const int64_t xx=mul(q.x,q.x),yy=mul(q.y,q.y),zz=mul(q.z,q.z);
-    const int64_t xy=mul(q.x,q.y),xz=mul(q.x,q.z),yz=mul(q.y,q.z);
-    const int64_t wx=mul(q.w,q.x),wy=mul(q.w,q.y),wz=mul(q.w,q.z);
-    const int64_t m00=SAT_FX16_ONE-2*(yy+zz),m01=2*(xy-wz),
-                  m02=2*(xz+wy),m10=2*(xy+wz),
-                  m11=SAT_FX16_ONE-2*(xx+zz),m12=2*(yz-wx),
-                  m20=2*(xz-wy),m21=2*(yz+wx),
-                  m22=SAT_FX16_ONE-2*(xx+yy);
-    const int64_t x=(m00*p.x+m01*p.y+m02*p.z)>>16;
-    const int64_t y=(m10*p.x+m11*p.y+m12*p.z)>>16;
-    const int64_t z=(m20*p.x+m21*p.y+m22*p.z)>>16;
-    if(!fits(x)||!fits(y)||!fits(z))return false;
-    out={(F)x,(F)y,(F)z};
-    return true;
-}
 bool q_lerp(sat_physics3_quat_t a,sat_physics3_quat_t b,
             uint16_t step,uint16_t total,sat_physics3_quat_t& out){
     const int64_t v[4]={a.x+(int64_t)(b.x-a.x)*step/total,
                         a.y+(int64_t)(b.y-a.y)*step/total,
                         a.z+(int64_t)(b.z-a.z)*step/total,
                         a.w+(int64_t)(b.w-a.w)*step/total};
-    const uint64_t len2=(uint64_t)(v[0]*v[0])+
-        (uint64_t)(v[1]*v[1])+(uint64_t)(v[2]*v[2])+
-        (uint64_t)(v[3]*v[3]);
-    const int64_t len=(int64_t)saturn::core::math3d::isqrt64(len2);
-    if(len<=0||len>INT32_MAX)return false;
-    const auto norm=[&](int64_t c)->F{
-        return (F)saturn::core::math3d::div_s64_s32(c<<16,(int32_t)len);
-    };
-    out={norm(v[0]),norm(v[1]),norm(v[2]),norm(v[3])};
+    if(!(v[0]||v[1]||v[2]||v[3]))return false;
+    out=quat_normalize({(F)v[0],(F)v[1],(F)v[2],(F)v[3]});
     return true;
 }
 bool q_rotation_bounded(sat_physics3_quat_t a,sat_physics3_quat_t b){
     /* dot >= cos(22.5deg): quaternion half-angle implies <=45deg/tick. */
-    const int64_t dot4=(int64_t)a.x*b.x+(int64_t)a.y*b.y+
-        (int64_t)a.z*b.z+(int64_t)a.w*b.w;
+    const int64_t dot4=saturn::core::math3d::quat_dot(a,b);
     return dot4>=((int64_t)60547<<16);
 }
 bool mesh_local_radius_bounded(V lo,V hi){
@@ -312,7 +276,7 @@ sat_result_t swept_rotating_mesh(const sat_physics3_actor_t& mesh,
         const V center=at(sphere.center,end_world,i,k);
         if(!fits((int64_t)center.x-offset.x)||!fits((int64_t)center.y-offset.y)||
            !fits((int64_t)center.z-offset.z))return false;
-        return q_rotate(q_inverse(q),sub(center,offset),local);
+        return quat_rotate_vec3(local,quat_conjugate(q),sub(center,offset));
     };
     V first_local{},last_local{};
     if(!local_at(0u,1u,first_local)||!local_at(1u,1u,last_local))
@@ -347,9 +311,9 @@ sat_result_t swept_rotating_mesh(const sat_physics3_actor_t& mesh,
                 if(!q_lerp(start_q,end_q,(uint16_t)(i+1u),k,q))return SAT_ERR_INVALID_ARG;
                 const V offset=at(start_offset,end_offset,(uint16_t)(i+1u),k);
                 V point{},normal{},before_p{},after_p{};
-                if(!q_rotate(q,hit.point,point)||!q_rotate(q,hit.normal,normal)||
-                   !q_rotate(mesh.mesh_tick_start_orientation,hit.point,before_p)||
-                   !q_rotate(mesh.mesh_target_orientation,hit.point,after_p)||
+                if(!quat_rotate_vec3(point,q,hit.point)||!quat_rotate_vec3(normal,q,hit.normal)||
+                   !quat_rotate_vec3(before_p,mesh.mesh_tick_start_orientation,hit.point)||
+                   !quat_rotate_vec3(after_p,mesh.mesh_target_orientation,hit.point)||
                    !add_fits(point,offset)||!add_fits(before_p,tick_start)||
                    !add_fits(after_p,mesh.target_center))
                     return SAT_ERR_INVALID_ARG;
@@ -775,26 +739,8 @@ extern "C" sat_result_t sat_physics3_sphere_model_matrix(
        world->actors[id].kind!=SAT_PHYSICS3_DYNAMIC_SPHERE)
         return SAT_ERR_INVALID_ARG;
     const sat_physics3_actor_t& actor=world->actors[id];
-    const sat_physics3_quat_t q=actor.orientation;
-    const F xx=mul(q.x,q.x), yy=mul(q.y,q.y), zz=mul(q.z,q.z);
-    const F xy=mul(q.x,q.y), xz=mul(q.x,q.z), yz=mul(q.y,q.z);
-    const F wx=mul(q.w,q.x), wy=mul(q.w,q.y), wz=mul(q.w,q.z);
-    const V p=actor.sphere.shape.center;
-    sat_mat4_t m{};
-    m.m[0]=SAT_FX16_ONE-2*(yy+zz);
-    m.m[1]=2*(xy-wz);
-    m.m[2]=2*(xz+wy);
-    m.m[3]=p.x;
-    m.m[4]=2*(xy+wz);
-    m.m[5]=SAT_FX16_ONE-2*(xx+zz);
-    m.m[6]=2*(yz-wx);
-    m.m[7]=p.y;
-    m.m[8]=2*(xz-wy);
-    m.m[9]=2*(yz+wx);
-    m.m[10]=SAT_FX16_ONE-2*(xx+yy);
-    m.m[11]=p.z;
-    m.m[15]=SAT_FX16_ONE;
-    *out=m;
+    saturn::core::math3d::quat_rows(out->m,actor.orientation,&actor.sphere.shape.center);
+    saturn::core::math3d::set_affine_row(out->m);
     return SAT_OK;
 }
 extern "C" sat_result_t sat_physics3_get_actor(
@@ -1090,8 +1036,8 @@ extern "C" sat_result_t sat_physics3_world_step(sat_physics3_world_t* w){
                                 return SAT_ERR_INVALID_ARG;
                             reference_sphere.center=sub(
                                 reference_sphere.center,box.mesh_offset);
-                            if(!q_rotate(q_inverse(box.mesh_orientation),
-                                         reference_sphere.center,
+                            if(!quat_rotate_vec3(
+                                         reference_sphere.center,quat_conjugate(box.mesh_orientation),
                                          reference_sphere.center))
                                 return SAT_ERR_INVALID_ARG;
                         }
@@ -1120,15 +1066,15 @@ extern "C" sat_result_t sat_physics3_world_step(sat_physics3_world_t* w){
                                 V local_point=sub(reference_sphere.center,
                                     scale(c.normal,(F)(ball.sphere.shape.radius-c.depth)));
                                 V normal{};
-                                if(!q_rotate(box.mesh_orientation,c.normal,normal))
+                                if(!quat_rotate_vec3(normal,box.mesh_orientation,c.normal))
                                     return SAT_ERR_INVALID_ARG;
                                 c.normal=normal;
                                 const V old_offset=sub(box.target_center,box.frame_motion);
                                 V first{},last{};
-                                if(!q_rotate(box.mesh_tick_start_orientation,
-                                             local_point,first)||
-                                   !q_rotate(box.mesh_target_orientation,
-                                             local_point,last)||
+                                if(!quat_rotate_vec3(first,box.mesh_tick_start_orientation,
+                                             local_point)||
+                                   !quat_rotate_vec3(last,box.mesh_target_orientation,
+                                             local_point)||
                                    !add_fits(first,old_offset)||
                                    !add_fits(last,box.target_center))
                                     return SAT_ERR_INVALID_ARG;

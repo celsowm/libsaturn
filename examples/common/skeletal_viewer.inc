@@ -265,8 +265,8 @@ int main(void) {
     sat_example_must(sat_pose_fade_init(&g_fade, g_fade_pose, VIEWER_SKELETON.joint_count));
     sat_example_must(sat_skel_clip_player_sample(&g_player, g_pose, VIEWER_SKELETON.joint_count));
     sat_example_must(sat_skeleton_evaluate(&g_skeleton, g_pose, VIEWER_SKELETON.joint_count));
-    for (uint16_t j = 0; j < VIEWER_SKELETON.joint_count; ++j)
-        g_joint_world[j] = g_skeleton_nodes[j].world;
+    sat_example_must(sat_skeleton_world_matrices(
+        &g_skeleton, g_joint_world, VIEWER_JOINT_CAPACITY));
     sat_example_must(update_skin());
 
     sat_example_loading_frame(&g_font, &g_loading, "SKELETAL ANIMATION 3D",
@@ -338,9 +338,8 @@ int main(void) {
                 &g_skeleton, g_pose, VIEWER_SKELETON.joint_count));
             g_skeletal_profile.skeleton_ms = sat_time_ms() - stamp;
             stamp = sat_time_ms();
-            for (uint16_t j = 0; j < VIEWER_SKELETON.joint_count; ++j) {
-                g_joint_world[j] = g_skeleton_nodes[j].world;
-            }
+            sat_example_must(sat_skeleton_world_matrices(
+                &g_skeleton, g_joint_world, VIEWER_JOINT_CAPACITY));
             sat_example_must(update_skin());
             g_skeletal_profile.skin_ms = sat_time_ms() - stamp;
         }

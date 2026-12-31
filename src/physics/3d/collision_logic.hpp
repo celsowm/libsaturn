@@ -20,13 +20,10 @@ inline sat_vec3_t mul(sat_vec3_t a, sat_fx16_t s) {
 }
 inline sat_fx16_t ab(sat_fx16_t v) { return v < 0 ? -v : v; }
 inline uint64_t len2(sat_vec3_t v) {
-    return static_cast<uint64_t>(static_cast<int64_t>(v.x)*v.x) +
-           static_cast<uint64_t>(static_cast<int64_t>(v.y)*v.y) +
-           static_cast<uint64_t>(static_cast<int64_t>(v.z)*v.z);
+    return length_squared(v.x, v.y, v.z);
 }
 inline sat_vec3_t unit(sat_vec3_t v) {
-    const sat_fx16_t l = fx_len3(v.x,v.y,v.z);
-    return l ? sat_vec3_t{fx_div(v.x,l),fx_div(v.y,l),fx_div(v.z,l)} : sat_vec3_t{0,0,0};
+    return vec3_normalize(v);
 }
 inline sat_fx16_t ratio(int64_t n, int64_t d) {
     if (!d) return 0;

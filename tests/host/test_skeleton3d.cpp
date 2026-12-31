@@ -25,12 +25,21 @@ static sat_skeleton_joint_t joint(uint16_t parent, sat_fx16_t x, sat_fx16_t y, s
 static void quat_basics() {
     for (int32_t w = -32768; w <= 32767; ++w) {
         sat_quat16_t axis = {0, 0, 0, (int16_t)w};
+        sat_quat_t expanded{};
+        sat_quat16_to_quat(&expanded, &axis);
+        CHECK(expanded.w == 2 * w);
+        sat_quat16_from_quat(&axis, &expanded);
+        CHECK(axis.w == w);
         sat_quat16_normalize(&axis, &axis);
         CHECK(axis.x == 0 && axis.y == 0 && axis.z == 0);
         CHECK(axis.w == (w < 0 ? -32768 : 32767));
     }
     sat_mat4_t m{};
     sat_quat16_t id = ident();
+    const sat_quat_t full_identity = {0, 0, 0, SAT_FX16_ONE};
+    sat_quat16_t packed{};
+    sat_quat16_from_quat(&packed, &full_identity);
+    CHECK(packed.w == id.w);
     sat_vec3_t t = {FX(1), FX(2), FX(3)};
     sat_quat16_to_mat4(&m, &id, &t);
     CHECK(m.m[0] == 65536 && m.m[5] == 65536 && m.m[10] == 65536 && m.m[15] == 65536);
@@ -276,7 +285,7 @@ static void caller_owned_large_hierarchy_and_unchanged_locals() {
     CHECK(sat_skeleton_instance_init(&instance,&asset,nodes,JointCount,scratch,JointCount)==SAT_OK);
     CHECK(sat_skeleton_rest_pose(&asset,pose,JointCount)==SAT_OK);
     CHECK(sat_skeleton_evaluate(&instance,pose,JointCount)==SAT_OK);
-    sat_mat4_t before=nodes[JointCount-1].world;
+    sat_affine3_t before=nodes[JointCount-1].world;
     CHECK(before.m[7]==FX(JointCount));
     CHECK(sat_skeleton_evaluate(&instance,pose,JointCount)==SAT_OK);
     CHECK(std::memcmp(&before,&nodes[JointCount-1].world,sizeof(before))==0);

@@ -14,7 +14,9 @@ set(LIBSATURN_CORE_SOURCES
     src/core/app/core.cpp
     src/core/geometry/mesh_api.cpp
     src/core/math2d/api.cpp
+    src/core/math_trig.cpp
     src/core/math3d/api.cpp
+    src/core/math3d/affine_compose_sh2.s
     src/core/math3d/gte_rotation_sh2.s
     src/core/libc/string.c
     src/core/memory/api.cpp
@@ -76,7 +78,6 @@ set(LIBSATURN_GRAPHICS_SOURCES
     src/graphics/3d/geometry/model.cpp
     src/graphics/3d/geometry/model_upload.cpp
     src/graphics/3d/geometry/transform.cpp
-    src/graphics/3d/geometry/affine_compose_sh2.s
     src/graphics/3d/materials/pool.cpp
     src/graphics/3d/rendering/api.cpp
     src/graphics/3d/rendering/paint_keys_sh2.s

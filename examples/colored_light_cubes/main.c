@@ -97,8 +97,10 @@ int main(void) {
         sat_fx16_t angle=g_light_cubes.phase*SAT_FX16_ONE;
         sat_vec3_t aim={SAT_FX16_ONE*6/5,SAT_FX16_ONE/2,0};clown_spotlight_t lights[2];
         for(unsigned i=0;i<2;++i) {
-            sat_vec3_t source={aim.x+(i?-1:1)*SAT_FX16_ONE+sat_cos_deg(angle)*2/5,
-                SAT_FX16_ONE*5/2,2*SAT_FX16_ONE+sat_sin_deg(angle)*2/5};
+            sat_fx16_t sine, cosine;
+            sat_sincos_deg(angle, &sine, &cosine);
+            sat_vec3_t source={aim.x+(i?-1:1)*SAT_FX16_ONE+cosine*2/5,
+                SAT_FX16_ONE*5/2,2*SAT_FX16_ONE+sine*2/5};
             clown_spotlight_aim(&lights[i],source,aim);
         }
         check(sat_scene_begin(&scene,&camera,SAT_FX16_ONE/8,WIDTH,HEIGHT,OVERLAY_COMMANDS));

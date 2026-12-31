@@ -123,8 +123,8 @@ static void plan_vram(void) {
  * picture's scale (k above 1 shows more of the picture). */
 static void update_params(uint32_t frame) {
     const sat_angle16_t angle = (sat_angle16_t)(frame * 512u);
-    const int32_t c = sat_cos16(angle);
-    const int32_t s = sat_sin16(angle);
+    int32_t s, c;
+    sat_sincos16(angle, &s, &c);
     const int32_t k = 0x14000 + (sat_sin16((sat_angle16_t)(frame * 300u)) >> 2);
     sat_vdp2_rotation_params_t p = {0};
     /* X = k * (A (H - px) + B (V - py)) + px + mx, so the turn is about the

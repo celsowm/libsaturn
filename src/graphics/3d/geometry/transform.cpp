@@ -1,6 +1,5 @@
 #include "saturn/transform3d.h"
 #include "src/graphics/3d/geometry/hierarchy_evaluate.hpp"
-#include "src/graphics/3d/geometry/affine_compose_sh2.hpp"
 
 namespace {
 bool is_live(const sat_transform3d_world_t* world, uint16_t id) {
@@ -35,7 +34,7 @@ extern "C" sat_result_t sat_transform3d_create(
     const uint16_t id = world->count;
     sat_transform3d_node_t& node = world->nodes[id];
     sat_model_transform3d_identity(&node.local);
-    SAT_TRY(sat_mat4_identity(&node.world));
+    SAT_TRY(sat_affine3_identity(&node.world));
     node.local_matrix=node.world;
     node.use_local_matrix=0;
     node.parent = SAT_TRANSFORM3D_ROOT;
@@ -82,32 +81,31 @@ extern "C" sat_result_t sat_transform3d_set_local(
 }
 
 extern "C" sat_result_t sat_transform3d_set_local_matrix(
-    sat_transform3d_world_t* world,uint16_t id,
-    const sat_mat4_t* local_matrix){
-    if(!is_live(world,id)||!local_matrix)return SAT_ERR_INVALID_ARG;
-    /* The hierarchy already operates on affine model matrices. Guard the
-     * invariant that the final row remains the homogeneous affine row. */
-    if(local_matrix->m[12]||local_matrix->m[13]||
-       local_matrix->m[14]||local_matrix->m[15]!=SAT_FX16_ONE)
-        return SAT_ERR_INVALID_ARG;
-    sat_transform3d_node_t& node=world->nodes[id];
-    node.local_matrix=*local_matrix;
-    node.use_local_matrix=1;
-    node.dirty=1;
-    world->pending=1;
+    sat_transform3d_world_t* world, uint16_t id, const sat_mat4_t* local_matrix) {
+    sat_affine3_t affine;
+    SAT_TRY(sat_affine3_from_mat4(&affine, local_matrix));
+    return sat_transform3d_set_local_affine(world, id, &affine);
+}
+
+extern "C" sat_result_t sat_transform3d_set_local_affine(
+    sat_transform3d_world_t* world, uint16_t id, const sat_affine3_t* local_matrix) {
+    if (!is_live(world, id) || !local_matrix) return SAT_ERR_INVALID_ARG;
+    sat_transform3d_node_t& node = world->nodes[id];
+    node.local_matrix = *local_matrix;
+    node.use_local_matrix = 1;
+    node.dirty = 1;
+    world->pending = 1;
     return SAT_OK;
 }
 extern "C" sat_result_t sat_transform3d_evaluate(
     sat_transform3d_world_t* world, uint16_t* scratch,
     uint16_t scratch_capacity) {
-    return saturn::core::hierarchy::evaluate(world,scratch,scratch_capacity,
-                                             saturn::core::hierarchy::compose_affine);
+    return saturn::core::hierarchy::evaluate(world, scratch, scratch_capacity);
 }
 
 extern "C" sat_result_t sat_transform3d_get_world(
     const sat_transform3d_world_t* world, uint16_t id, sat_mat4_t* out) {
     if (!is_live(world, id) || !out) return SAT_ERR_INVALID_ARG;
     if (world->pending) return SAT_ERR_BUSY;
-    *out = world->nodes[id].world;
-    return SAT_OK;
+    return sat_affine3_to_mat4(out, &world->nodes[id].world);
 }

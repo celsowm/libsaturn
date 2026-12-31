@@ -407,8 +407,7 @@ static void make_picture(uint32_t address, uint16_t angle, int radius, int autom
 
 static void prepare_view(uint16_t angle, int radius, uint32_t picture, int automatic, int show_alignment) {
     view_angle = angle;
-    sine = sat_sin16((sat_angle16_t)angle);
-    cosine = sat_cos16((sat_angle16_t)angle);
+    sat_sincos16(angle, &sine, &cosine);
     eye_x = CENTER_X * ONE - sine * radius;
     eye_z = CENTER_Z * ONE - cosine * radius;
     camera_x = eye_x >> 16;

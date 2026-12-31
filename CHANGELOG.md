@@ -9,8 +9,48 @@ The version is defined once, in the `VERSION` file.
 
 ## [Unreleased]
 
+### Changed
+
+- Binary-angle sine and cosine now inline in `saturn/math_trig.h`.
+  Rebuild callers to use the shared 2 KiB table with precomputed differences.
+  Interpolation retains the previous Q16.16 results.
+- `sat_fx16_div` and `sat_vec3_dot` now inline at the call site. Rebuild
+  consumers to use the header implementations. The SH-2 division checks
+  the quotient range for small divisors. Dot products preserve SR.S.
+- Affine matrix composition now accumulates three products before rounding
+  down once per component. The SH-2 uses MAC.L for both compact 3x4 matrices
+  and affine 4x4 inputs. Compared with per-product rounding, a component
+  can increase by up to two Q16.16 units in the last place per composition.
+- `sat_fx16_mul` is now inline in `saturn/math3d.h`. Rebuild callers to
+  use the header implementation in place of the former library symbol.
+- Q16.16 square roots, 3D lengths and normalization now use a 512-byte
+  seed table and two Newton steps for inputs in the signed SH-2 divider
+  range. Integer correction preserves the exact floor. The general integer
+  root remains available to callers that need the divider for other work.
+- Transform hierarchies now store local and world matrices as `sat_affine3_t`,
+  saving 32 bytes per node. Use `sat_transform3d_get_world` to read a full
+  4x4 matrix from an evaluated hierarchy.
+- Vector normalization, camera axes and collision normals now use one
+  reciprocal division per vector. Normalization retains extra precision for
+  tiny vectors and uses the full length even when `sat_vec3_length` saturates.
+- Degree trigonometry now uses the interpolated 256-entry sine table by default.
+  `sat_vec3_dot` now rounds once after summing all three products. For a
+  representable result this can add up to two Q16.16 units in the last place.
+
 ### Added
 
+- Q16.16 quaternion rotations in `saturn/math3d.h` support axis-angle
+  construction, composition, conjugation, normalization, shortest-arc
+  interpolation, vector rotation and affine or 4x4 matrices. Physics now
+  uses the same type and rotation math. Compact skeletal poses convert
+  through `sat_quat16_to_quat` and `sat_quat16_from_quat`.
+- `sat_divu_start` and `sat_divu_finish` in `saturn/int_math.h` overlap signed
+  64/32 division with independent work on the same SH-2. The checked API
+  reports `SAT_ERR_OVERFLOW` for an out-of-range quotient and optionally
+  returns the signed remainder.
+- `sat_affine3_t` stores a Q16.16 affine transform in 48 bytes. Its API
+  supports composition, point transforms and conversion to and from `sat_mat4_t`.
+- `sat_sincos16` and `sat_sincos_deg` compute both components in one call.
 - `sat_mat4_reflection` builds a world-space reflection across a plane for mirrors and reflected models.
 - `sat_vdp2_floor_from_yaw`: RBG0 floor or ceiling for a level camera that only turns, with its horizon on any line.
   The coefficient table depends on the focal length, the horizon and the side, so planes can share it. The

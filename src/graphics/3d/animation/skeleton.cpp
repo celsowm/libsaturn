@@ -4,22 +4,6 @@ namespace {
 
 constexpr int32_t kOne = SAT_QUAT16_ONE;
 
-uint32_t isqrt32(uint32_t v) {
-    uint32_t r = 0;
-    uint32_t bit = 1u << 30;
-    while (bit > v) bit >>= 2;
-    while (bit) {
-        if (v >= r + bit) {
-            v -= r + bit;
-            r = (r >> 1) + bit;
-        } else {
-            r >>= 1;
-        }
-        bit >>= 2;
-    }
-    return r;
-}
-
 int16_t clamp16(int32_t v) {
     if (v > 32767) return 32767;
     if (v < -32768) return -32768;
@@ -57,16 +41,31 @@ sat_vec3_t scale_or_identity(const sat_vec3_t& s) {
     return s;
 }
 
-/* Build the local matrix M_local = T * R * S. The translation row index is
- * column 3 in row-major storage (m[3], m[7], m[11]); the bottom row (m[12..15])
- * is left as the homogeneous affine row. Scale is per-component 16.16 so
- * non-uniform (sx, sy, sz) is honoured exactly. */
-void joint_local_matrix(sat_mat4_t* out, const sat_skeleton_joint_t& j,
+void quaternion_rows(sat_fx16_t* m, const sat_quat16_t* q, const sat_vec3_t* translation) {
+    const int32_t x = q->x, y = q->y, z = q->z, w = q->w;
+    const int32_t xx = x * x, yy = y * y, zz = z * z;
+    const int32_t xy = x * y, xz = x * z, yz = y * z;
+    const int32_t xw = x * w, yw = y * w, zw = z * w;
+    m[0] = 65536 - ((yy + zz) >> 13);
+    m[1] = (xy - zw) >> 13;
+    m[2] = (xz + yw) >> 13;
+    m[3] = translation ? translation->x : 0;
+    m[4] = (xy + zw) >> 13;
+    m[5] = 65536 - ((xx + zz) >> 13);
+    m[6] = (yz - xw) >> 13;
+    m[7] = translation ? translation->y : 0;
+    m[8] = (xz - yw) >> 13;
+    m[9] = (yz + xw) >> 13;
+    m[10] = 65536 - ((xx + yy) >> 13);
+    m[11] = translation ? translation->z : 0;
+}
+
+/* M_local = T * R * S, with per-component Q16.16 scale. */
+void joint_local_matrix(sat_affine3_t* out, const sat_skeleton_joint_t& j,
                         const sat_skeleton_pose_joint_t& pose) {
-    sat_quat16_to_mat4(out, &pose.rotation, &pose.translation);
+    quaternion_rows(out->m, &pose.rotation, &pose.translation);
     const sat_vec3_t scale = scale_or_identity(j.rest_scale);
-    // Unit scale leaves every Q16 entry bit-identical; avoid nine public
-    // multiply calls for the common rigid-joint case.
+    // Skip the nine products for the common rigid-joint case.
     if (scale.x == SAT_FX16_ONE && scale.y == SAT_FX16_ONE && scale.z == SAT_FX16_ONE)
         return;
     out->m[0]  = sat_fx16_mul(out->m[0],  scale.x);
@@ -152,6 +151,17 @@ sat_result_t affine_inverse(sat_mat4_t* out, const sat_mat4_t& m) {
 
 }  // namespace
 
+extern "C" void sat_quat16_to_quat(sat_quat_t* out, const sat_quat16_t* q) {
+    if (!out || !q) return;
+    *out = {q->x * 2, q->y * 2, q->z * 2, q->w * 2};
+}
+
+extern "C" void sat_quat16_from_quat(sat_quat16_t* out, const sat_quat_t* q) {
+    if (!out || !q) return;
+    const auto pack = [](sat_fx16_t v) { return clamp16((v >> 1) + (v & 1)); };
+    *out = {pack(q->x), pack(q->y), pack(q->z), pack(q->w)};
+}
+
 extern "C" void sat_quat16_identity(sat_quat16_t* out) {
     if (!out) return;
     out->x = out->y = out->z = 0;
@@ -174,7 +184,7 @@ extern "C" void sat_quat16_normalize(sat_quat16_t* out, const sat_quat16_t* q) {
     const uint32_t len2 = (uint32_t)(x * x) + (uint32_t)(y * y) +
                           (uint32_t)(z * z) + (uint32_t)(w * w);
     const bool all_max = (x == -32768 && y == -32768 && z == -32768 && w == -32768);
-    const int32_t n = all_max ? 65536 : (int32_t)isqrt32(len2); /* Q15 length */
+    const int32_t n = all_max ? 65536 : (int32_t)sat_isqrt32(len2); /* Q15 length */
     if (n == 0) {
         sat_quat16_identity(out);
         return;
@@ -209,25 +219,9 @@ extern "C" void sat_quat16_nlerp(
 extern "C" void sat_quat16_to_mat4(
     sat_mat4_t* out, const sat_quat16_t* q, const sat_vec3_t* translation) {
     if (!out || !q) return;
-    const int32_t x = q->x, y = q->y, z = q->z, w = q->w;
-    const int32_t xx = x * x, yy = y * y, zz = z * z;
-    const int32_t xy = x * y, xz = x * z, yz = y * z;
-    const int32_t xw = x * w, yw = y * w, zw = z * w;
-    sat_fx16_t* m = out->m;
-    m[0] = 65536 - ((yy + zz) >> 13);
-    m[1] = (xy - zw) >> 13;
-    m[2] = (xz + yw) >> 13;
-    m[3] = translation ? translation->x : 0;
-    m[4] = (xy + zw) >> 13;
-    m[5] = 65536 - ((xx + zz) >> 13);
-    m[6] = (yz - xw) >> 13;
-    m[7] = translation ? translation->y : 0;
-    m[8] = (xz - yw) >> 13;
-    m[9] = (yz + xw) >> 13;
-    m[10] = 65536 - ((xx + yy) >> 13);
-    m[11] = translation ? translation->z : 0;
-    m[12] = m[13] = m[14] = 0;
-    m[15] = 65536;
+    quaternion_rows(out->m, q, translation);
+    out->m[12] = out->m[13] = out->m[14] = 0;
+    out->m[15] = SAT_FX16_ONE;
 }
 
 extern "C" sat_result_t sat_skeleton_validate(const sat_skeleton_asset_t* skeleton) {
@@ -302,13 +296,13 @@ extern "C" sat_result_t sat_skeleton_evaluate(
     const uint16_t n = instance->skeleton->joint_count;
     if (pose_count != n) return SAT_ERR_INVALID_ARG;
     for (uint16_t i = 0; i < n; ++i) {
-        sat_mat4_t local{};
+        sat_affine3_t local;
         joint_local_matrix(&local, instance->skeleton->joints[i], pose[i]);
-        const sat_transform3d_node_t& node=instance->world.nodes[i];
-        bool changed=!node.use_local_matrix;
-        for (uint32_t element=0;!changed && element<sizeof(local.m)/sizeof(local.m[0]);++element)
-            changed=local.m[element]!=node.local_matrix.m[element];
-        if (changed) SAT_TRY(sat_transform3d_set_local_matrix(&instance->world, i, &local));
+        const sat_transform3d_node_t& node = instance->world.nodes[i];
+        bool changed = !node.use_local_matrix;
+        for (int element = 0; !changed && element < 12; ++element)
+            changed = local.m[element] != node.local_matrix.m[element];
+        if (changed) SAT_TRY(sat_transform3d_set_local_affine(&instance->world, i, &local));
     }
     SAT_TRY(sat_transform3d_evaluate(&instance->world, instance->scratch,
                                      instance->scratch_capacity));
@@ -332,16 +326,16 @@ extern "C" sat_result_t sat_skeleton_inverse_bind(
     if (capacity < skeleton->joint_count) return SAT_ERR_CAPACITY;
     /* Build the rest-pose world matrices including each joint's per-component
      * `rest_scale`, then take the affine inverse (rigid inverse is only
-     * correct when every scale component is 1). The transform hierarchy and
-     * matrix-multiply path use the library's existing T*R composition and
-     * require an affine bottom row, which `joint_local_matrix` guarantees. */
+     * correct when every scale component is 1). */
     for (uint16_t i = 0; i < skeleton->joint_count; ++i) {
         const sat_skeleton_joint_t& j = skeleton->joints[i];
         sat_skeleton_pose_joint_t rest_pose{};
         rest_pose.translation = j.rest_translation;
         rest_pose.rotation = j.rest_rotation;
-        sat_mat4_t local{};
-        joint_local_matrix(&local, j, rest_pose);
+        sat_affine3_t affine;
+        joint_local_matrix(&affine, j, rest_pose);
+        sat_mat4_t local;
+        SAT_TRY(sat_affine3_to_mat4(&local, &affine));
         if (j.parent == SAT_TRANSFORM3D_ROOT) out[i] = local;
         else SAT_TRY(sat_mat4_multiply(&out[i], &out[j.parent], &local));
     }

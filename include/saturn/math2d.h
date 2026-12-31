@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "saturn/collide2d.h"
+#include "saturn/math_trig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,18 +22,9 @@ extern "C" {
  * [-SAT_FX16_ONE, SAT_FX16_ONE]. Products use 64-bit intermediates, so the
  * helpers below are exact for any 16.16 operands whose result fits in 32 bits.
  */
-typedef uint8_t sat_angle_t;
-typedef uint16_t sat_angle16_t;
 
 #define SAT_ANGLE_QUARTER ((sat_angle_t)64)
 #define SAT_ANGLE_HALF ((sat_angle_t)128)
-
-/* sin/cos in 16.16: exact table value for the 8-bit angle; the 16-bit forms
- * interpolate linearly between table entries (error below 1e-4). */
-sat_fx16_t sat_sin8(sat_angle_t angle);
-sat_fx16_t sat_cos8(sat_angle_t angle);
-sat_fx16_t sat_sin16(sat_angle16_t angle);
-sat_fx16_t sat_cos16(sat_angle16_t angle);
 
 /* Unit vector (cos a, sin a). */
 sat_vec2_t sat_vec2_from_angle(sat_angle_t angle);

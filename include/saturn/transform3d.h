@@ -14,8 +14,8 @@ extern "C" {
 
 typedef struct sat_transform3d_node {
     sat_model_transform3d_t local;
-    sat_mat4_t local_matrix; /* Exact local pose when use_local_matrix=1. */
-    sat_mat4_t world;
+    sat_affine3_t local_matrix; /* Exact local pose when use_local_matrix=1. */
+    sat_affine3_t world;
     uint8_t use_local_matrix;
     uint16_t parent;
     uint8_t dirty;
@@ -54,6 +54,9 @@ sat_result_t sat_transform3d_set_local(
 sat_result_t sat_transform3d_set_local_matrix(
     sat_transform3d_world_t* world, uint16_t id,
     const sat_mat4_t* local_matrix);
+sat_result_t sat_transform3d_set_local_affine(
+    sat_transform3d_world_t* world, uint16_t id,
+    const sat_affine3_t* local_matrix);
 
 /* scratch must have >= world->count uint16 entries. Evaluates each node
  * parent-first, refreshing descendants when an ancestor changes. No heap,

@@ -4,10 +4,6 @@
 
 namespace m2 = saturn::core::math2d;
 
-extern "C" sat_fx16_t sat_sin8(sat_angle_t a) { return m2::sin8(a); }
-extern "C" sat_fx16_t sat_cos8(sat_angle_t a) { return m2::cos8(a); }
-extern "C" sat_fx16_t sat_sin16(sat_angle16_t a) { return m2::sin16(a); }
-extern "C" sat_fx16_t sat_cos16(sat_angle16_t a) { return m2::cos16(a); }
 extern "C" sat_vec2_t sat_vec2_from_angle(sat_angle_t a) { return m2::from_angle(a); }
 extern "C" sat_angle_t sat_atan2_8(sat_fx16_t y, sat_fx16_t x) { return m2::atan2_8(y, x); }
 extern "C" sat_angle16_t sat_atan2_16(sat_fx16_t y, sat_fx16_t x) { return m2::atan2_16(y, x); }

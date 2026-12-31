@@ -53,7 +53,8 @@ typedef enum sat_result {
     SAT_ERR_WRITE_PROTECTED = -11,
     SAT_ERR_ALREADY_EXISTS = -12,
     SAT_ERR_VERIFY_FAILED = -13,
-    SAT_ERR_VERSION = -14
+    SAT_ERR_VERSION = -14,
+    SAT_ERR_OVERFLOW = -15
 } sat_result_t;
 
 /* ------------------------------------------------------------------ */

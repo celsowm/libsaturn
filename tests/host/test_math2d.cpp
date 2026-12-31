@@ -29,6 +29,26 @@ static void sine_table_is_exact_at_the_axes() {
 }
 
 static void sixteen_bit_angles_interpolate() {
+    const auto reference = [](sat_angle16_t angle) {
+        const auto index = static_cast<sat_angle_t>(angle >> 8);
+        const int32_t first = sat_sin8(index);
+        const int32_t next = sat_sin8(static_cast<sat_angle_t>(index + 1));
+        return first + (((next - first) * (angle & 255)) >> 8);
+    };
+    for (uint32_t a = 0; a < 65536; ++a) {
+        sat_fx16_t sine, cosine;
+        sat_sincos16(a, &sine, &cosine);
+        OK(sine == sat_sin16(a));
+        OK(cosine == sat_cos16(a));
+        OK(sine == reference(a));
+        OK(cosine == reference(static_cast<sat_angle16_t>(a + 16384)));
+    }
+    sat_fx16_t value;
+    sat_sincos16(0, nullptr, nullptr);
+    sat_sincos16(16384, &value, nullptr);
+    OK(value == SAT_FX16_ONE);
+    sat_sincos16(32768, nullptr, &value);
+    OK(value == -SAT_FX16_ONE);
     int worst = 0;
     for (uint32_t a = 0; a < 65536; a += 37) {
         const double ref = std::sin(a * 2.0 * kPi / 65536.0) * 65536.0;
