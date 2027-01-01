@@ -5,7 +5,8 @@
 
 #include <stdint.h>
 
-#define FIGHTER_MAGIC 0x56463348u           /* "VF3H" */
+#define FIGHTER_MAGIC 0x56463349u           /* "VF3I" */
+#define FIGHTER_CLIPS 9
 
 typedef struct {
     uint16_t width, height;                 /* 4-bit codes, two to a byte */
@@ -15,9 +16,15 @@ typedef struct {
 
 typedef struct {
     uint32_t magic, vertices, faces, luts;
-    uint32_t clip_frames[8];
+    uint32_t clip_frames[FIGHTER_CLIPS];
     uint32_t textures, lut_words, indices, two_sided, positions, behind, bones, normals;
-    uint32_t clips[8];
+    uint32_t clips[FIGHTER_CLIPS];
+    /* Faces run: those of the face a knockout hides, everything else, those
+     * of the face it shows. Vertices follow the same order. Standing draws the
+     * first `faces_standing`; knocked out, from `face_first` to the end. The
+     * knocked-out head alone is from `head_first` to the end, and uses the
+     * vertices from `head_vertex_first` to the end and no others. */
+    uint32_t face_first, faces_standing, vertices_standing, head_first, head_vertex_first;
 } fighter_header_t;
 
 typedef struct {
@@ -31,7 +38,7 @@ typedef struct {
     const int8_t* behind;                   /* millimetres, for the painter only */
     const uint8_t* bones;                   /* one a vertex */
     const int16_t (*normals)[3];            /* 2.14 */
-    const int32_t (*clips[8])[18][12];
+    const int32_t (*clips[FIGHTER_CLIPS])[18][12];
 } fighter_data_t;
 
 /* Returns 0 when the file is not one of prepare.py's. */
@@ -48,7 +55,7 @@ static inline int fighter_data_open(fighter_data_t* out, const uint8_t* file) {
     out->behind = (const int8_t*)(file + h->behind);
     out->bones = file + h->bones;
     out->normals = (const int16_t (*)[3])(file + h->normals);
-    for (int c = 0; c < 8; ++c) out->clips[c] = (const int32_t (*)[18][12])(file + h->clips[c]);
+    for (int c = 0; c < FIGHTER_CLIPS; ++c) out->clips[c] = (const int32_t (*)[18][12])(file + h->clips[c]);
     return 1;
 }
 

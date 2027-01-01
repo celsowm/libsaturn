@@ -63,6 +63,12 @@ at the end earns a gold marker. A draw awards neither fighter a marker.
 The next round starts after two seconds. The first fighter to earn three
 markers wins the match, then both scores reset.
 
+On a knockout the loser falls with the game's own clip, and the face changes
+as it starts: the one the game's motion data selects (head slot 14), eyes shut
+and teeth bared. From the ring's side a head is some 30 dots, so once the fall
+has landed a panel under the loser's life bar shows it from the front. The
+panel costs the demo a field now and then while it is up (Ymir).
+
 ## Controls
 
 | Button | Action |
@@ -115,8 +121,11 @@ in `head.py`): triangle budgets per body part, head keys and budgets, and
 colour fixes. The first fighter named plays on port 1.
 
 Regenerate both fighter files with `prepare.py --fighter-only` when upgrading
-from the two-resolution build. The new `VF3H` header stores one texture per
-face and one set of vertex positions and depth offsets per fighter.
+from the two-resolution build, and run `extract_fighter` again when upgrading
+from a build without the knockout. The `VF3I` header stores one texture per
+face and one set of vertex positions and depth offsets per fighter. Faces and
+vertices are ordered so that the standing fighter, the knocked-out one and the
+knocked-out head are each one run of them (see `fighter_data.h`).
 
 Each fighter is one file on the disc (`P1.BIN`, `P2.BIN`, see
 `fighter_data.h`), loaded into Low Work RAM at boot; what is read every frame is

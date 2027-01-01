@@ -351,7 +351,8 @@ PARTS = (("ends", ENDS, 32, "surface"), ("flaps", FLAPS, 16, "surface"),
 # The neckline: height, then the sideways span of the chest it leaves bare. The
 # skin goes on under the vest, where the painter's order lets one cross the other.
 NECKLINE = ((1.09, 0.050, 0.060), (1.12, 0.040, 0.092), (1.16, 0.026, 0.122), (1.20, 0.022, 0.150), (1.23, -0.02, 0.19))
-CLIP_NAMES = ("IDLE", "WALK", "STEP_IN", "STEP_OUT", "GUARD", "PUNCH", "KICK", "HIT")
+CLIP_NAMES = ("IDLE", "WALK", "STEP_IN", "STEP_OUT", "GUARD", "PUNCH", "KICK", "HIT", "KNOCKOUT")
+KNOCKOUT_FACE = 2000                   # mesh keys from here: the face a knockout shows
 
 
 def read_clips(path):
@@ -528,6 +529,9 @@ def wolf_colours(colour, mesh, points):
 FIGHTERS = {
     "akira": dict(
         parts=PARTS, head="AKIRA", head_tone=(0.97, 1.01, 0.98), recolour=akira_colours, chest=75,
+        # The head pieces a knockout swaps (face and eyeballs), and what takes
+        # their place: the other face, keyed as the skin it replaces, and mouth.
+        face=(1001, 1014), knockout={2010: 1001, 2011: 2011, 2012: 2012},
         loose=LOOSE, linings=LININGS, band=BAND_ENDS, flap=116, lining=114, hat=()),
     "wolf": dict(
         # Both hands are the same three meshes. The linked skin (126-141) stays whole.
@@ -536,6 +540,7 @@ FIGHTERS = {
                ("skin", tuple(range(126, 142)), 0, "whole"), ("belt", WOLF_BELT, 0, "whole"),
                ("body", None, 390, "surface")),
         head="WOLF", head_tone=(0.96, 0.96, 0.96), recolour=wolf_colours, chest=None,
+        face=(1001, 1012), knockout={2008: 1001, 2010: 2010, 2011: 2011},
         loose=WOLF_HAT + WOLF_HAIR, linings=(), band=WOLF_HAIR, flap=None, lining=-1, hat=WOLF_HAT),
 }
 
@@ -703,6 +708,11 @@ def build_fighter(folder, who):
     import head                                         # it imports this file
 
     records = np.fromfile(folder / "tris.bin", np.float32).reshape(-1, 3, 12).astype(float)
+    knocked = records[records[:, 0, 9] >= KNOCKOUT_FACE]
+    records = records[records[:, 0, 9] < KNOCKOUT_FACE]
+    inward = (np.cross(knocked[:, 1, :3] - knocked[:, 0, :3], knocked[:, 2, :3] - knocked[:, 0, :3])
+              * knocked[:, :, 3:6].sum(1)).sum(1) < 0
+    knocked[inward] = knocked[inward][:, [0, 2, 1]]
     # Preview extracts can omit the loose pieces that need a pose capture.
     keys = records[:, 0, 9].astype(int)
     parts = [part for part in who["parts"]
@@ -728,7 +738,7 @@ def build_fighter(folder, who):
     # their sides show.
     loose = np.isin(records[:, 0, 9].astype(int), who["loose"])
     outward, both = flip.copy(), loose.copy()
-    outward[~loose], both[~loose] = turn_outwards(local[~loose], bone[~loose], clips, flip[~loose])
+    outward[~loose], both[~loose] = turn_outwards(local[~loose], bone[~loose], clips[:-1], flip[~loose])
     print("turned outwards", (body & (outward != flip)).sum(), "two-sided", (body & both).sum())
     flip = np.where(body, outward, flip)
     for array in (world, normal, bone, records):
@@ -763,6 +773,7 @@ def build_fighter(folder, who):
     # into the "everything else" part: a second head would be drawn through it.
     triangles, group, sheets, taken, rows = [], [], [], meshes > 1000, []
     hatted, plain = [], []                             # per triangle: hat or belt; hat or hair
+    worn = []                                          # per triangle: on the head, the hat
     for name, keys, budget, shape in who["parts"]:
         own = ~taken if keys is None else np.isin(meshes, keys)
         taken |= own
@@ -796,6 +807,7 @@ def build_fighter(folder, who):
             group.extend([paint] * len(new))
             hatted.extend([name in ("hat", "belt")] * len(new))
             plain.extend([name in ("hat", "hair")] * len(new))
+            worn.extend([name == "hat"] * len(new))
         print(name, sum(len(n) for _, n in pieces))
     triangles = np.array(triangles)
 
@@ -848,44 +860,77 @@ def build_fighter(folder, who):
 
     face = getattr(head, who["head"])
     skull = head.orient(records[records[:, 0, 9] >= 1000])
-    points, turned, shell, images, sheets, behind = head.build(skull, textures, face["budgets"], HEAD_DOTS, face)
-    shown = np.ones(len(shell), bool)
-    if who["hat"]:
-        hidden = under_hat(records[np.isin(records[:, 0, 9].astype(int), who["hat"]), :, :3], points)
-        shown = ~np.array([hidden[four].all() for four in shell])
-        print("under the hat", (~shown).sum())
-    first = len(vertices)
+    swapped = np.isin(skull[:, 0, 9].astype(int), who["face"])
+    other = knocked[np.isin(knocked[:, 0, 9], list(who["knockout"]))]    # its ears stay
+    meshes_of_it = other[:, 0, 9].copy()
+    for mesh, key in who["knockout"].items():
+        other[meshes_of_it == mesh, :, 9] = key
+    other = head.orient(np.concatenate([skull[~swapped], other]))[(~swapped).sum():]
+    # The mouth's inside is thinner than its polygons are worth.
+    budgets = dict(face["budgets"])
+    budgets.update({key: 24 for key in who["knockout"].values() if key >= KNOCKOUT_FACE})
     resting = [-50 if tuple(np.round(p, 4)) in draped else 0 for p in vertices]
     for v in np.unique(index[np.array(hatted)]):
         resting[v] = -12                               # the hat and belt paint over what they sit on
-    depth = resting + [0] * len(points)
-    for four, push in zip(shell, behind):
-        for k in four:
-            depth[first + k] = push
-    vertices = np.vstack([vertices, points])
-    bound, bound_normals = np.vstack([bound, points]), np.vstack([bound_normals, turned])
-    rows = np.concatenate([rows, [HEAD_BONE] * len(points)])
-    two_sided += [sheet for sheet, seen in zip(sheets, shown) if seen]
-    for four, image, seen in zip(shell, images, shown):
-        if not seen:
-            continue
-        quads.append((0, [first + k for k in four]))
-        tiles.append(head_tile(image, who["head_tone"]))
-    print("head", shown.sum())
+    depth = resting
+    # Quads and vertices are one of: the face a knockout hides, the body, the
+    # rest of the head, or the face a knockout shows. The file keeps them in that
+    # order, so that standing, knocked out and the head alone are each one run.
+    HIDDEN, BODY, HEAD, SHOWN = range(4)
+    group_of_quad = [HEAD if worn[first] else BODY for first, _ in quads]
+    group_of_vertex = np.full(len(vertices), BODY)
+    for (_, four), which in zip(quads, group_of_quad):
+        if which == HEAD:
+            group_of_vertex[four] = HEAD
+    group_of_vertex = group_of_vertex.tolist()
+    is_head = [False] * len(quads)
+    for which, part in ((HIDDEN, skull[swapped]), (HEAD, skull[~swapped]), (SHOWN, other)):
+        points, turned, shell, images, sheets, behind = head.build(part, textures, budgets, HEAD_DOTS, face)
+        shown = np.ones(len(shell), bool)
+        if who["hat"]:
+            hidden = under_hat(records[np.isin(records[:, 0, 9].astype(int), who["hat"]), :, :3], points)
+            shown = ~np.array([hidden[four].all() for four in shell])
+        first = len(vertices)
+        depth = depth + [0] * len(points)
+        for four, push in zip(shell, behind):
+            for k in four:
+                depth[first + k] = push
+        vertices = np.vstack([vertices, points])
+        bound, bound_normals = np.vstack([bound, points]), np.vstack([bound_normals, turned])
+        rows = np.concatenate([rows, [HEAD_BONE] * len(points)])
+        group_of_vertex += [which] * len(points)
+        two_sided += [sheet for sheet, seen in zip(sheets, shown) if seen]
+        for four, image, seen in zip(shell, images, shown):
+            if not seen:
+                continue
+            quads.append((0, [first + k for k in four]))
+            tiles.append(head_tile(image, who["head_tone"]))
+            group_of_quad.append(which)
+            is_head.append(True)
+        print("head quads", shown.sum())
 
     faces, count = len(quads), len(vertices)
+    by_face = np.argsort(group_of_quad, kind="stable")
+    by_vertex = np.argsort(group_of_vertex, kind="stable")
+    moved = np.argsort(by_vertex)                       # old vertex number -> new
     print("%d triangles in %d quads" % (len(triangles), faces))
     luts, packed, owners = share_luts(tiles)
     frames = [clip[0::2] for clip in clips]
+    textures = [(t[1].shape[1], t[1].shape[0], k, data) for t, data, k in zip(tiles, packed, owners)]
     return dict(
-        faces=faces, vertices=count, head_faces=int(shown.sum()),
-        textures=[(t[1].shape[1], t[1].shape[0], k, data) for t, data, k in zip(tiles, packed, owners)],
+        faces=faces, vertices=count,
+        face_first=group_of_quad.count(HIDDEN), faces_standing=faces - group_of_quad.count(SHOWN),
+        head_first=group_of_quad.count(HIDDEN) + group_of_quad.count(BODY),
+        head_vertex_first=group_of_vertex.count(HIDDEN) + group_of_vertex.count(BODY),
+        vertices_standing=count - group_of_vertex.count(SHOWN),
+        head=np.array(is_head)[by_face],
+        textures=[textures[f] for f in by_face],
         luts=luts,
-        indices=np.array([four for _, four in quads]).ravel(),
-        two_sided=np.array(two_sided),
-        positions=np.round(bound * 65536),
-        behind=np.array(depth),
-        bones=rows, normals=np.clip(np.round(bound_normals * 16384), -32767, 32767),
+        indices=moved[np.array([four for _, four in quads])[by_face]].ravel(),
+        two_sided=np.array(two_sided)[by_face],
+        positions=np.round(bound * 65536)[by_vertex],
+        behind=np.array(depth)[by_vertex],
+        bones=rows[by_vertex], normals=np.clip(np.round(bound_normals * 16384), -32767, 32767)[by_vertex],
         clips=[np.array([[np.round(np.concatenate(
             [m[0, :3], m[1, :3], m[2, :3], m[3, :3] - [frame[0][3][0], 0, frame[0][3][2]]]) * 65536)
             for m in frame] for frame in clip]) for clip in frames])
@@ -908,7 +953,7 @@ def blob(fighter):
     for clip in fighter["clips"]:
         put(clip, ">i4")
 
-    header_bytes = 28 * 4
+    header_bytes = 35 * 4
     records = header_bytes                              # one per face
     at = records + 12 * len(fighter["textures"])
     offsets = []
@@ -921,11 +966,12 @@ def blob(fighter):
         table.append(struct.pack(">4HI", width, height, lut, 0, at))
         texels.append(data + bytes(-len(data) % 4))
         at += len(texels[-1])
-    header = [0x56463348, fighter["vertices"], fighter["faces"], len(fighter["luts"]) // 16]
+    header = [0x56463349, fighter["vertices"], fighter["faces"], len(fighter["luts"]) // 16]
     header += [len(clip) for clip in fighter["clips"]]
     header += [records] + offsets
+    header += [fighter[k] for k in ("face_first", "faces_standing", "vertices_standing", "head_first", "head_vertex_first")]
     assert len(header) * 4 == header_bytes
-    return struct.pack(">28I", *header) + b"".join(table + sections + texels)
+    return struct.pack(">35I", *header) + b"".join(table + sections + texels)
 
 
 def write_fighters(sides):
@@ -938,9 +984,9 @@ def write_fighters(sides):
     for fighter in fighters:
         lut = np.array(fighter["luts"]).reshape(-1, 16)
         owner = [t[2] for t in fighter["textures"]]
-        first_head = fighter["faces"] - fighter["head_faces"]
-        body.extend(lut[owner[:first_head]])
-        face.extend(lut[owner[first_head:]])
+        owner = np.array(owner)
+        body.extend(lut[owner[~fighter["head"]]])
+        face.extend(lut[owner[fighter["head"]]])
     palette, codes = hires_colours(body, face)
     disc = OUT / "disc"
     disc.mkdir(exist_ok=True)
@@ -957,7 +1003,8 @@ def write_fighters(sides):
            "static const uint8_t hires_code[32768] = {%s};" % ",".join(map(str, codes)),
            "enum { %s };" % ", ".join("CLIP_" + n for n in CLIP_NAMES),
            "#define MAX_VERTICES %d" % max(f["vertices"] for f in fighters),
-           "#define MAX_FACES %d" % max(f["faces"] for f in fighters)]
+           "#define MAX_FACES %d" % max(f["faces"] for f in fighters),
+           "#define MAX_HEAD_FACES %d" % max(f["faces"] - f["head_first"] for f in fighters)]
     out += ["#define P%d_BYTES %du" % (i + 1, n) for i, n in enumerate(sizes)]
     (OUT / "fighter.h").write_text("\n".join(out) + "\n", encoding="ascii")
 

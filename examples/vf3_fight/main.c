@@ -109,11 +109,17 @@ static sat_scene3d_projected_face_t queued[FACES];
 static uint32_t keys[FACES];
 static uint16_t order[FACES];
 static sat_scene3d_material_t materials[2][MAX_FACES] __attribute__((section(".wram_l")));
-static sat_scene3d_material_programs_t compiled[2];
-static sat_mesh_t meshes[2];
-static sat_scene3d_instance_binding_t bindings[2];
-static sat_scene3d_instance_t instances[2];
+/* Each fighter three times (fighter_data.h): standing, knocked out, and the
+ * knocked-out head alone for the close-up. */
+enum { STANDING, KNOCKED_OUT, CLOSE_UP, LOOKS };
+static sat_scene3d_material_programs_t compiled[2][LOOKS];
+static sat_mesh_t meshes[2][LOOKS];
+static sat_scene3d_instance_binding_t bindings[2][LOOKS];
+static sat_scene3d_instance_t instances[2][LOOKS];
 static uint16_t corner_offsets[2][MAX_FACES * 4];
+/* The head alone counts its corners from its own first vertex: the queue wants
+ * a mesh with more face corners than vertices. */
+static uint16_t head_indices[2][MAX_HEAD_FACES * 4], head_offsets[2][MAX_HEAD_FACES * 4];
 static uint16_t face_materials[MAX_FACES];                  /* face n: material n */
 static uint32_t random_state = 0x2545F491u;
 
@@ -128,6 +134,9 @@ static int busy(const fighter_t* f) {
     return f->clip == CLIP_PUNCH || f->clip == CLIP_KICK || f->clip == CLIP_HIT ||
            f->clip == CLIP_STEP_IN || f->clip == CLIP_STEP_OUT;
 }
+
+/* The face changes as the fall starts, as in the game. */
+static int knocked_out(const fighter_t* f) { return f->clip == CLIP_KNOCKOUT; }
 
 static int faces_right(const fighter_t* f) {
     return sat_fx16_mul(f->dx, view.cosine) - sat_fx16_mul(f->dz, view.sine) >= 0;
@@ -212,7 +221,15 @@ static void simulate(fighter_t* f, match_t* match, unsigned hz,
                      const sat_pad_state_t* first, const sat_pad_state_t* second,
                      uint16_t pressed0, uint16_t pressed1) {
     if (match->result_fields) {
-        if (--match->result_fields) return;
+        if (--match->result_fields) {
+            /* The loser falls and stays down; the winner finishes the move. */
+            for (int i = 0; i < 2; ++i) {
+                fighter_t* me = &f[i];
+                if (me->tick + 1u < clip_ticks(me)) ++me->tick;
+                else if (!knocked_out(me)) { me->clip = CLIP_IDLE; me->tick = 0; }
+            }
+            return;
+        }
         start_round(f, match, hz);
     }
     const int32_t ox = f[1].x - f[0].x, oz = f[1].z - f[0].z;
@@ -261,6 +278,8 @@ static void simulate(fighter_t* f, match_t* match, unsigned hz,
         if (match->life[0] != match->life[1])
             ++match->wins[match->life[0] < match->life[1]];
         match->result_fields = 2 * hz;
+        for (int i = 0; i < 2; ++i)
+            if (!match->life[i]) { f[i].clip = CLIP_KNOCKOUT; f[i].tick = 0; }
     }
 }
 
@@ -274,8 +293,10 @@ static void transform(const fighter_t* f, int side) {
     const int32_t dx = view.placed[side].dx, dz = view.placed[side].dz;
     int32_t bones[18][12];
     const fighter_data_t* who = &cast[side];
-    const unsigned vertex_count = (unsigned)who->header->vertices;
-    const unsigned face_count = (unsigned)who->header->faces;
+    const int out = knocked_out(f);
+    const unsigned vertex_end = out ? who->header->vertices : who->header->vertices_standing;
+    const unsigned first_face = out ? who->header->face_first : 0u;
+    const unsigned face_end = out ? who->header->faces : who->header->faces_standing;
     const int32_t (*pose)[12] = who->clips[f->clip][
         f->clip == CLIP_WALK && f->backwards ? clip_frames(f) - 1u - f->tick / 2u : f->tick / 2u];
     for (int b = 0; b < 18; ++b) {
@@ -304,7 +325,7 @@ static void transform(const fighter_t* f, int side) {
             bones[b][c] = mul(bones[b][c], ACROSS);
             bones[b][c + 1] = mul(bones[b][c + 1], DOWN);
         }
-    for (unsigned i = 0; i < vertex_count; ++i) {
+    for (unsigned i = 0; i < vertex_end; ++i) {
         const int16_t* n = who->normals[i];
         const int32_t* l = lit[who->bones[i]];
         /* Normal is 2.14, light 16.16: the dot lands in 2.14 again. */
@@ -328,8 +349,8 @@ static void transform(const fighter_t* f, int side) {
     }
     const uint16_t* shade = posed.shade[side];
     /* Four corners of 0 to 10 steps down pick one of the LIGHTS tables. */
-    const uint16_t* k = who->indices;
-    for (unsigned f = 0; f < face_count; ++f, k += 4)
+    const uint16_t* k = who->indices + first_face * 4u;
+    for (unsigned f = first_face; f < face_end; ++f, k += 4)
         posed.programs[side][f].command[3] = (uint16_t)(
             face_tables[side][f] + ((shade[k[0]] + shade[k[1]] + shade[k[2]] + shade[k[3]] + 4) >> 3) * 4);
 }
@@ -390,48 +411,129 @@ static void setup_fighters(void) {
         }
         for (unsigned k = 0; k < faces * 4u; ++k)
             corner_offsets[side][k] = (uint16_t)(who->indices[k] * sizeof(sat_projected_vertex_t));
+        sat_example_must(faces - who->header->head_first <= MAX_HEAD_FACES ? SAT_OK : SAT_ERR_CAPACITY);
+        for (unsigned k = 0; k < (faces - who->header->head_first) * 4u; ++k) {
+            head_indices[side][k] = (uint16_t)(who->indices[who->header->head_first * 4u + k] -
+                                               who->header->head_vertex_first);
+            head_offsets[side][k] = (uint16_t)(head_indices[side][k] * sizeof(sat_projected_vertex_t));
+        }
     }
     /* The queue reads no mesh vertex: the fighters arrive already projected. */
     static sat_vec3_t unused[1];
     for (int side = 0; side < 2; ++side) {
         const fighter_data_t* who = &cast[side];
-        const uint16_t faces = (uint16_t)who->header->faces;
-        sat_mesh_t* mesh = &meshes[side];
-        mesh->vertices = unused;
-        mesh->indices = (uint16_t*)(uintptr_t)who->indices;
-        mesh->vertex_cap = mesh->vertex_count = (uint16_t)who->header->vertices;
-        mesh->face_cap = mesh->face_count = faces;
-        sat_example_must(sat_scene3d_material_programs_init(&compiled[side], materials[side], faces,
-                                                            posed.programs[side], faces));
-        sat_example_must(sat_scene3d_instance_binding_init(&bindings[side], mesh, materials[side], faces,
-                                                           face_materials));
-        bindings[side].programs = &compiled[side];
-        sat_scene3d_instance_t* in = &instances[side];
-        in->mesh = mesh;
-        in->materials = materials[side];
-        in->material_count = faces;
-        in->face_materials = face_materials;
-        in->validated_binding = &bindings[side];
-        in->pre_projected = 1;
-        in->cull_backfaces = SAT_SCENE3D_CULL_SCREEN;
-        in->projected_offsets = corner_offsets[side];
-        in->double_sided_faces = who->two_sided;
+        for (int out = 0; out < LOOKS; ++out) {
+            const unsigned first = out == STANDING ? 0u
+                                 : out == KNOCKED_OUT ? who->header->face_first : who->header->head_first;
+            const uint16_t faces = (uint16_t)(out ? who->header->faces - first : who->header->faces_standing);
+            sat_mesh_t* mesh = &meshes[side][out];
+            mesh->vertices = unused;
+            mesh->indices = (uint16_t*)(uintptr_t)(who->indices + first * 4u);
+            /* The queue asks that every vertex of a mesh be projected. */
+            mesh->vertex_cap = mesh->vertex_count = (uint16_t)(
+                out == STANDING ? who->header->vertices_standing
+                : out == KNOCKED_OUT ? who->header->vertices
+                : who->header->vertices - who->header->head_vertex_first);
+            if (out == CLOSE_UP) mesh->indices = head_indices[side];
+            mesh->face_cap = mesh->face_count = faces;
+            sat_example_must(sat_scene3d_material_programs_init(&compiled[side][out], materials[side] + first,
+                                                                faces, posed.programs[side] + first, faces));
+            sat_example_must(sat_scene3d_instance_binding_init(&bindings[side][out], mesh,
+                                                               materials[side] + first, faces, face_materials));
+            bindings[side][out].programs = &compiled[side][out];
+            sat_scene3d_instance_t* in = &instances[side][out];
+            in->mesh = mesh;
+            in->materials = materials[side] + first;
+            in->material_count = faces;
+            in->face_materials = face_materials;
+            in->validated_binding = &bindings[side][out];
+            in->pre_projected = 1;
+            in->cull_backfaces = SAT_SCENE3D_CULL_SCREEN;
+            in->projected_offsets = out == CLOSE_UP ? head_offsets[side] : corner_offsets[side] + first * 4u;
+            in->double_sided_faces = who->two_sided + first;
+        }
     }
     sat_example_must(sat_scene3d_faces_init(&queue, cold_faces, keys, order, FACES));
     sat_example_must(sat_scene3d_faces_use_projected_storage(&queue, queued, FACES));
 }
 
-static void draw_fighters(void) {
+static void begin_faces(void) {
     static const sat_vec3_t eye = {0, 0, 0}, forward = {0, 0, ONE};
     static const sat_mat4_t identity = {{ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE}};
-    static sat_vec3_t unused_world[1];
     sat_example_must(sat_scene3d_faces_begin(&queue, &identity, &eye, &forward,
                                              METRES(50), SCREEN_WIDTH, SCREEN_HEIGHT));
-    for (int side = 0; side < 2; ++side) {
-        sat_example_must(sat_scene3d_faces_submit_instance(&queue, &instances[side],
-            SAT_SCENE3D_SLOT_INHERIT, posed.screen[side], unused_world));
-    }
+}
+
+static void submit_faces(int side, int look) {
+    static sat_vec3_t unused_world[1];
+    const unsigned first = look == CLOSE_UP ? cast[side].header->head_vertex_first : 0u;
+    sat_example_must(sat_scene3d_faces_submit_instance(&queue, &instances[side][look],
+        SAT_SCENE3D_SLOT_INHERIT, posed.screen[side] + first, unused_world));
+}
+
+static void draw_faces(int side, int look) {
+    begin_faces();
+    submit_faces(side, look);
     sat_example_must(sat_scene3d_faces_flush(&queue));
+}
+
+static void draw_fighters(const fighter_t* f) {
+    begin_faces();
+    for (int side = 0; side < 2; ++side)
+        submit_faces(side, knocked_out(&f[side]) ? KNOCKED_OUT : STANDING);
+    sat_example_must(sat_scene3d_faces_flush(&queue));
+}
+
+/* The knocked-out face, too small to read from the ring's side, in a panel
+ * under the loser's life bar once the fall has landed. The head is drawn from
+ * the front, a little turned towards the middle, over the fighter's own
+ * projected corners: the next frame projects them again. */
+static void draw_close_up(const fighter_t* f, int side) {
+    enum { WIDE = 150, HIGH = 168, TOP = 86, MARGIN = 34, HEAD_HIGH = 136 };
+    if (!knocked_out(f) || f->tick < clip_ticks(f) * 2u / 3u) return;
+    const fighter_data_t* who = &cast[side];
+    const unsigned first = who->header->head_first, end = who->header->faces;
+    const int left = side ? SCREEN_WIDTH - MARGIN - 30 - WIDE : MARGIN;
+    const int16_t x0 = (int16_t)(left - SCREEN_WIDTH / 2), y0 = TOP - SCREEN_HEIGHT / 2;
+    for (int inset = 0; inset <= 3; inset += 3) {
+        const int16_t a = x0 + inset, b = x0 + WIDE - inset, c = y0 + inset, d = y0 + HIGH - inset;
+        const sat_polygon_cmd_t panel = {{a, b, b, a}, {c, c, d, d},
+                                         hires_code[inset ? 6 << 10 | 3 << 5 | 3 : 24 << 10 | 22 << 5 | 20], 0};
+        sat_example_must(sat_vdp1_draw_polygon(&panel));
+    }
+
+    int32_t low = INT32_MAX, high = INT32_MIN;
+    for (unsigned k = first * 4u; k < end * 4u; ++k) {
+        const int32_t z = who->vertices[who->indices[k]].z;
+        if (z < low) low = z;
+        if (z > high) high = z;
+    }
+    const int32_t scale = sat_fx16_div(HEAD_HIGH * ONE, high - low);
+    /* 0.4 radians to one side; the dots are 11/10 as tall as wide. */
+    const int32_t cosine = 60363, sine = side ? -25521 : 25521;
+    const int32_t middle = (low + high) / 2;
+    for (unsigned k = first * 4u; k < end * 4u; ++k) {
+        const unsigned i = who->indices[k];
+        const sat_vec3_t* v = &who->vertices[i];
+        const int32_t across = mul(v->x, sine) - mul(v->y, cosine);
+        const int32_t towards = mul(v->x, cosine) + mul(v->y, sine);
+        posed.screen[side][i].x = (int16_t)(x0 + WIDE / 2 + (mul(mul(across, scale), ONE * 11 / 10) >> 16));
+        posed.screen[side][i].y = (int16_t)(y0 + HIGH / 2 - (mul(v->z - middle, scale) >> 16));
+        /* The hat (-12, prepare.py) goes over the forehead it sits on. */
+        posed.screen[side][i].w = METRES(150) - towards + METRES(who->behind[i]) / 10 -
+                                  (who->behind[i] == -12 ? METRES(6) : 0);
+        /* Lit from the viewer and above, 0.82 and 0.57 of a unit. */
+        const int16_t* n = who->normals[i];
+        const int32_t dot = (n[0] * (mul(cosine, 53740) >> 2) + n[1] * (mul(sine, 53740) >> 2) +
+                             n[2] * (37355 >> 2)) >> 14;
+        posed.shade[side][i] = (uint16_t)(2 - clamp(((dot * 13) >> 14) - 6, -8, 2));
+    }
+    const uint16_t* shade = posed.shade[side];
+    const uint16_t* k = who->indices + first * 4u;
+    for (unsigned face = first; face < end; ++face, k += 4)
+        posed.programs[side][face].command[3] = (uint16_t)(
+            face_tables[side][face] + ((shade[k[0]] + shade[k[1]] + shade[k[2]] + shade[k[3]] + 4) >> 3) * 4);
+    draw_faces(side, CLOSE_UP);
 }
 
 static void draw_shadow(int side) {
@@ -797,8 +899,9 @@ int main(void) {
         sat_example_must(sat_begin_frame());
         draw_shadow(0);
         draw_shadow(1);
-        draw_fighters();
+        draw_fighters(fighters);
         draw_hud(&match, hz);
+        for (int side = 0; side < 2; ++side) draw_close_up(&fighters[side], side);
         publish_backdrop();
         sat_example_must(sat_end_frame());
     }

@@ -79,6 +79,9 @@ static const PolModel *slot_model(const vf3_fighter_view *view, uint32_t slot)
     return akira_model_for_slot(view, slot);
 }
 
+/* The face a knockout shows, as MOTHEAD's event selects it (mode 8). */
+enum { FACE_SLOT = 1, KNOCKOUT_FACE_SLOT = 14, KNOCKOUT_FACE_TAG = 2000 };
+
 /* `tag` + mesh names the piece for prepare.py: 1000 and up is the head. */
 static void emit(FILE *out, vf3_fighter_view *view, unsigned package, unsigned tag, uint32_t mesh_index,
                  uint32_t row, const float place[16], const vf3_fighter_mesh_seam *seams)
@@ -245,7 +248,7 @@ static void animations(const char *root, const char *dir, const fighter_t *who)
     static const vf3_native_pose_state poses[] = {
         VF3_NATIVE_POSE_IDLE, VF3_NATIVE_POSE_ADVANCE, VF3_NATIVE_POSE_STEP_FORWARD,
         VF3_NATIVE_POSE_STEP_BACK, VF3_NATIVE_POSE_GUARD_HOLD, VF3_NATIVE_POSE_PUNCH,
-        VF3_NATIVE_POSE_KICK, VF3_NATIVE_POSE_HIT};
+        VF3_NATIVE_POSE_KICK, VF3_NATIVE_POSE_HIT, VF3_NATIVE_POSE_KNOCKOUT};
     snprintf(path, sizeof path, "%s/anim.bin", dir);
     FILE *out = fopen(path, "wb");
     for (unsigned c = 0; c < sizeof poses / sizeof poses[0]; ++c) {
@@ -356,7 +359,8 @@ int main(int argc, char **argv)
                                      (vf3_fighter_raster *)&stand_in, links,
                                      link_count, &body) != 0) return 3;
     if (vf3_fighter_view_init_faces((SDL_Renderer *)&stand_in, head, (uint32_t)head_n, headt, headt_n,
-                                    (vf3_fighter_raster *)&stand_in, 1u << 1, &face) != 0) return 4;
+                                    (vf3_fighter_raster *)&stand_in,
+                                    (1u << FACE_SLOT) | (1u << KNOCKOUT_FACE_SLOT), &face) != 0) return 4;
     snprintf(path, sizeof path, "%s/tris.bin", dir);
     FILE *out = fopen(path, "wb");
     if (!out) { fprintf(stderr, "cannot write %s\n", path); return 1; }
@@ -388,6 +392,14 @@ int main(int argc, char **argv)
         emit(out, draws[i].view, package, package * 1000u, draws[i].mesh_index, draws[i].attachment_index,
              mirror ? mirrored : identity, who->seams);
     }
+    /* The knockout's face replaces the one above, eyes closed over the sockets. */
+    size_t knocked = 0;
+    face.face_slot = KNOCKOUT_FACE_SLOT;
+    if (vf3_fighter_view_queue_face(draws, &knocked, MESH_CAPACITY, &face, matrices, scene) != 0) return 11;
+    face.face_slot = 0;
+    for (size_t i = 0; i < knocked; ++i)
+        emit(out, &face, 1, KNOCKOUT_FACE_TAG, draws[i].mesh_index, draws[i].attachment_index,
+             identity, who->seams);
     /* The eyeballs are a model of their own, set in two sockets of the head. */
     const PolModel *eye = slot_model(&face, EYE_SLOT);
     if (!eye) return 9;
