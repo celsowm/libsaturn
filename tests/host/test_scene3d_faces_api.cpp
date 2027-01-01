@@ -1999,6 +1999,19 @@ int main() {
     half.rgb555=0x03E0u;
     assert(sat_scene3d_faces_begin(&scene,&vp,&eye,&forward,SAT_FX16_ONE,320u,224u)==SAT_OK);
     assert(sat_scene3d_faces_submit_projected_material(&scene,&cached_quad,2*SAT_FX16_ONE,&half,0u)==SAT_ERR_INVALID_ARG);
+    /* A view reaches as far outside itself as the whole screen does, within
+     * the VDP1's range from its own middle. */
+    assert(sat_scene3d_faces_flush(&scene)==SAT_OK);
+    assert(sat_scene3d_faces_begin(&scene,&vp,&eye,&forward,SAT_FX16_ONE,640u,112u)==SAT_OK);
+    const uint16_t narrow=scene.reach_y;
+    assert(sat_scene3d_faces_set_view(&scene,320u,168u,640u,224u)==SAT_OK);
+    assert(scene.center_x==320u && scene.center_y==168u);
+    assert(scene.reach_x==703u && scene.reach_y==2u*narrow);
+    assert(sat_scene3d_faces_flush(&scene)==SAT_OK);
+    /* Side by side at 640 the right view has too little range left. */
+    assert(sat_scene3d_faces_begin(&scene,&vp,&eye,&forward,SAT_FX16_ONE,320u,224u)==SAT_OK);
+    assert(sat_scene3d_faces_set_view(&scene,480u,112u,640u,224u)==SAT_ERR_UNSUPPORTED);
+    assert(scene.center_x==160u);
     std::puts("scene3d_faces api: OK");
     return 0;
 }

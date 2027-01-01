@@ -339,6 +339,20 @@ sat_result_t sat_vdp1_command_rollback(
  * without a double-size area are, is drawn as a distorted sprite inside it. */
 sat_result_t sat_vdp1_set_user_clip(int16_t x0, int16_t y0, int16_t x1, int16_t y1);
 
+/* A rectangle of the screen that is drawn as a screen of its own, for split
+ * screen. Between begin and end (0, 0) is the middle of the rectangle for the
+ * centre-relative drawing calls, and nothing drawn leaves it, whatever its
+ * flags. Takes two command slots at the start and one at the end, which puts
+ * the centre back.
+ *
+ * The rectangle must lie on the screen, its size a multiple of 2
+ * (SAT_ERR_INVALID_ARG). Views do not nest (SAT_ERR_BUSY). Inside one, the
+ * calls that take coordinates from the top left of the screen are off by the
+ * moved centre, and a user clip of your own is replaced by the view's: draw
+ * those after the end. Starting a frame ends an open view. */
+sat_result_t sat_vdp1_view_begin(uint16_t x, uint16_t y, uint16_t width, uint16_t height);
+sat_result_t sat_vdp1_view_end(void);
+
 sat_result_t sat_draw_sprite(const sat_sprite_cmd_t* cmd);
 
 sat_result_t sat_draw_sprite_screen(

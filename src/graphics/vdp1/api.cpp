@@ -290,6 +290,19 @@ extern "C" sat_result_t sat_vdp1_set_user_clip(int16_t x0, int16_t y0, int16_t x
     return SAT_OK;
 }
 
+extern "C" sat_result_t sat_vdp1_view_begin(uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+    using namespace saturn::core;
+    SAT_TRY(require_initialized());
+    SAT_TRY(saturn::hal::vdp1::view_begin(x, y, width, height));
+    g_render2d_runtime.clip_dirty = g_render2d_runtime.current.clip_enabled;
+    return SAT_OK;
+}
+
+extern "C" sat_result_t sat_vdp1_view_end(void) {
+    SAT_TRY(saturn::core::require_initialized());
+    return saturn::hal::vdp1::view_end();
+}
+
 extern "C" sat_result_t sat_draw_sprite(const sat_sprite_cmd_t* cmd) {
     using namespace saturn::core;
     sat_result_t st = require_initialized();

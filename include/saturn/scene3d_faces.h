@@ -193,6 +193,11 @@ typedef struct sat_scene3d_faces {
      * owners even when their submissions run on different CPUs. Zero when
      * the SDK was built without profile metrics. */
     sat_scene3d_profile_t instance_profile;
+    /* Where (0, 0) lies on the screen, and how far from it an indexed face may
+     * reach before it is clipped. Set by begin for a scene of the whole screen
+     * and by sat_scene3d_faces_set_view for a part of it. */
+    uint16_t center_x, center_y;
+    uint16_t reach_x, reach_y;
 } sat_scene3d_faces_t;
 
 /* Call after begin and before any face, with an already reserved frame batch.
@@ -251,6 +256,17 @@ sat_result_t sat_scene3d_faces_begin(
     sat_scene3d_faces_t* scene, const sat_mat4_t* view_proj,
     const sat_vec3_t* eye, const sat_vec3_t* forward,
     sat_fx16_t near_depth, uint16_t width, uint16_t height);
+
+/* After begin and before any face, for a scene drawn in a part of the screen:
+ * the screen position of the middle of its width x height, and the size of the
+ * screen. Faces may then reach as far outside the view as they may outside the
+ * screen (sat_render3d_set_offscreen_scale), within the VDP1's range, which
+ * counts from the corner of the screen. SAT_ERR_UNSUPPORTED where a clipped
+ * piece of a face could pass that range: lower the scale for two views side by
+ * side on a 640-dot screen. */
+sat_result_t sat_scene3d_faces_set_view(
+    sat_scene3d_faces_t* scene,uint16_t center_x,uint16_t center_y,
+    uint16_t screen_width,uint16_t screen_height);
 
 /* Begin using the canonical camera; computes the normalized view forward
  * once. The game no longer needs a second object-painter queue to obtain
@@ -547,6 +563,9 @@ typedef struct sat_scene3d_prepare_batch {
      * sequence, so after a merge item i occupies a known contiguous run.
      * Valid after a successful execute, or after merge for an async batch. */
     uint16_t* item_faces;
+    /* As in the scene; all 0 for a batch of the whole screen. */
+    uint16_t center_x, center_y;
+    uint16_t reach_x, reach_y;
 } sat_scene3d_prepare_batch_t;
 
 sat_result_t sat_scene3d_prepare_batch_init(

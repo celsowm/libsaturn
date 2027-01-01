@@ -181,6 +181,26 @@ extern "C" sat_result_t sat_vdp1_command_rollback(
     return SAT_OK;
 }
 
+static uint16_t g_view_begins=0u,g_view_ends=0u;
+static sat_result_t g_view_status=SAT_OK;
+extern "C" sat_result_t sat_vdp1_view_begin(uint16_t,uint16_t,uint16_t,uint16_t) {
+    if(g_view_status==SAT_OK)++g_view_begins;
+    return g_view_status;
+}
+extern "C" sat_result_t sat_vdp1_view_end(void) {
+    ++g_view_ends;
+    return SAT_OK;
+}
+extern "C" uint16_t sat_video_width(void) { return 320u; }
+extern "C" uint16_t sat_video_height(void) { return 224u; }
+extern "C" sat_result_t sat_scene3d_faces_set_view(
+    sat_scene3d_faces_t* scene,uint16_t x,uint16_t y,uint16_t width,uint16_t height) {
+    assert(width==320u && height==224u);
+    if(x>=1000u)return SAT_ERR_UNSUPPORTED;
+    scene->center_x=x;scene->center_y=y;
+    return SAT_OK;
+}
+
 extern "C" sat_result_t sat_vdp1_reserve_overlay_commands(uint16_t) {
     return SAT_OK;
 }
@@ -574,6 +594,35 @@ int main() {
         assert(stats.budget_blocked_faces==2u && stats.flushed_faces==0u);
         g_command_capacity=64u;
         scene.faces.projected_entries=nullptr;
+    }
+
+    // Two views a frame from one scene; the whole-screen begin opens none.
+    {
+        const sat_scene_view_t top={0u,0u,320u,112u},bottom={0u,112u,320u,112u};
+        const sat_scene_view_t odd={0u,0u,320u,111u},far={960u,0u,320u,112u};
+        g_view_begins=g_view_ends=0u;
+        assert(sat_scene_begin_view(&scene,&camera,SAT_FX16_ONE,nullptr,8u)==SAT_ERR_INVALID_ARG);
+        assert(sat_scene_begin_view(&scene,&camera,SAT_FX16_ONE,&odd,8u)==SAT_ERR_INVALID_ARG);
+        assert(sat_scene_begin_view(&scene,&camera,SAT_FX16_ONE,&far,8u)==SAT_ERR_UNSUPPORTED);
+        assert(!scene.active && !scene.faces.active);
+        assert(sat_scene_begin_view(&scene,&camera,SAT_FX16_ONE,&top,8u)==SAT_OK);
+        assert(scene.faces.height==112u && scene.faces.center_y==56u);
+        assert(sat_scene_flush(&scene)==SAT_OK);
+        assert(sat_scene_begin_view(&scene,&camera,SAT_FX16_ONE,&bottom,8u)==SAT_OK);
+        assert(scene.faces.center_x==160u && scene.faces.center_y==168u);
+        assert(sat_scene_replay_view_item(&scene,&item)==SAT_ERR_UNSUPPORTED);
+        assert(sat_scene_flush(&scene)==SAT_ERR_UNSUPPORTED);
+        assert(g_view_begins==2u && g_view_ends==2u);
+        // No room for the second view: nothing is emitted, the scene is free again.
+        g_view_status=SAT_ERR_CAPACITY;
+        const uint16_t flushes=g_flush_calls;
+        assert(sat_scene_begin_view(&scene,&camera,SAT_FX16_ONE,&bottom,8u)==SAT_OK);
+        assert(sat_scene_flush(&scene)==SAT_ERR_CAPACITY);
+        assert(g_flush_calls==flushes && !scene.active && !scene.faces.active);
+        g_view_status=SAT_OK;
+        assert(sat_scene_begin(&scene,&camera,SAT_FX16_ONE,320u,224u,8u)==SAT_OK);
+        assert(sat_scene_flush(&scene)==SAT_OK);
+        assert(g_view_begins==2u && g_view_ends==2u);
     }
 
     std::puts("scene api: OK");

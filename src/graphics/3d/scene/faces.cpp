@@ -125,6 +125,11 @@ bool valid_material(const sat_scene3d_material_t& m) {
          m.color_calc_slot<8u || m.color_calc_slot==SAT_VDP2_SPRITE_ADD);
 }
 
+bool within_reach(const sat_scene3d_faces_t& scene,int32_t x,int32_t y) {
+    const int32_t bx=scene.reach_x,by=scene.reach_y;
+    return x>=-bx && x<=bx && y>=-by && y<=by;
+}
+
 /* A face the hardware can draw from its projected corners alone: every
  * corner past the near plane, and none so far off-screen that projection
  * clamped it. Off-screen corners inside that bound are left to the VDP1's
@@ -142,10 +147,9 @@ bool safe_projection(const sat_scene3d_faces_t& scene,
         if (p.w<scene.near_depth) return false;
         if(rgb) {
             if(p.x<kVdp1CoordinateMin || p.y<kVdp1CoordinateMin ||
-               p.x>kVdp1CoordinateMax-static_cast<int32_t>(scene.width/2u) ||
-               p.y>kVdp1CoordinateMax-static_cast<int32_t>(scene.height/2u)) return false;
-        } else if(!saturn::core::render3d::coord_drawable(
-                      p.x,p.y,scene.width,scene.height)) return false;
+               p.x>kVdp1CoordinateMax-static_cast<int32_t>(scene.center_x) ||
+               p.y>kVdp1CoordinateMax-static_cast<int32_t>(scene.center_y)) return false;
+        } else if(!within_reach(scene,p.x,p.y)) return false;
     }
     return true;
 }
@@ -922,7 +926,25 @@ extern "C" sat_result_t sat_scene3d_faces_begin(
     scene->view_proj=*view_proj;
     scene->eye=*eye;scene->forward=*forward;
     scene->near_depth=near_depth;scene->width=width;scene->height=height;
+    scene->center_x=static_cast<uint16_t>(width/2u);scene->center_y=static_cast<uint16_t>(height/2u);
+    scene->reach_x=static_cast<uint16_t>(saturn::core::render3d::offscreen_bound(width));
+    scene->reach_y=static_cast<uint16_t>(saturn::core::render3d::offscreen_bound(height));
     scene->active=1u;
+    return SAT_OK;
+}
+
+extern "C" sat_result_t sat_scene3d_faces_set_view(
+    sat_scene3d_faces_t* scene,uint16_t center_x,uint16_t center_y,
+    uint16_t screen_width,uint16_t screen_height) {
+    if(!scene || !scene->active || scene->count || scene->reserved_batch)return SAT_ERR_INVALID_ARG;
+    using namespace saturn::core::render3d;
+    const int32_t range_x=kVdp1CommandMax-center_x,range_y=kVdp1CommandMax-center_y;
+    if(offscreen_bound(scene->width)>range_x || offscreen_bound(scene->height)>range_y)
+        return SAT_ERR_UNSUPPORTED;
+    const int32_t wide=offscreen_bound(screen_width),tall=offscreen_bound(screen_height);
+    scene->center_x=center_x;scene->center_y=center_y;
+    scene->reach_x=static_cast<uint16_t>(wide<range_x?wide:range_x);
+    scene->reach_y=static_cast<uint16_t>(tall<range_y?tall:range_y);
     return SAT_OK;
 }
 
@@ -1392,10 +1414,9 @@ static sat_result_t submit_instance(
             max_y>=saturn::core::render3d::kCoordLimit;
         if(min_w>=scene->near_depth) {
             all_safe_rgb=min_x>=-1024 && min_y>=-1024 &&
-                max_x<=1023-static_cast<int32_t>(scene->width/2u) &&
-                max_y<=1023-static_cast<int32_t>(scene->height/2u);
-            all_safe_indexed=saturn::core::render3d::coord_drawable(min_x,min_y,scene->width,scene->height) &&
-                saturn::core::render3d::coord_drawable(max_x,max_y,scene->width,scene->height);
+                max_x<=1023-static_cast<int32_t>(scene->center_x) &&
+                max_y<=1023-static_cast<int32_t>(scene->center_y);
+            all_safe_indexed=within_reach(*scene,min_x,min_y) && within_reach(*scene,max_x,max_y);
         }
     }
     const auto* programs=use_programs && binding && binding->programs ? binding->programs->entries : nullptr;
@@ -1712,6 +1733,10 @@ extern "C" sat_result_t sat_scene3d_prepare_batch_execute(
     SAT_TRY(sat_scene3d_faces_begin(
         &prepared, &batch->view_proj, &batch->eye, &batch->forward,
         batch->near_depth, batch->width, batch->height));
+    if(batch->reach_x) {
+        prepared.center_x=batch->center_x;prepared.center_y=batch->center_y;
+        prepared.reach_x=batch->reach_x;prepared.reach_y=batch->reach_y;
+    }
     prepared.native_commands=batch->native_commands;
     if(bounded) {
         // begin cleared cold_count; a full count marks a zero grant.
@@ -1770,6 +1795,10 @@ extern "C" sat_result_t sat_scene3d_prepare_batch_slice(
     out_slice->near_depth = source->near_depth;
     out_slice->width = source->width;
     out_slice->height = source->height;
+    out_slice->center_x = source->center_x;
+    out_slice->center_y = source->center_y;
+    out_slice->reach_x = source->reach_x;
+    out_slice->reach_y = source->reach_y;
     out_slice->dispatch = source->dispatch;
     return SAT_OK;
 }

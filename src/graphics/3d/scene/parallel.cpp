@@ -331,6 +331,10 @@ extern "C" sat_result_t sat_scene_prepare_batch_async(
     batch->near_depth = scene->faces.near_depth;
     batch->width = scene->faces.width;
     batch->height = scene->faces.height;
+    batch->center_x = scene->faces.center_x;
+    batch->center_y = scene->faces.center_y;
+    batch->reach_x = scene->faces.reach_x;
+    batch->reach_y = scene->faces.reach_y;
 #if SAT_PROFILE_METRICS
     const uint16_t publish_start=saturn::hal::sh2::frt::counter();
 #endif

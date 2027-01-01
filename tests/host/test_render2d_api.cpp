@@ -103,6 +103,8 @@ sat_result_t update_texture_indexed8_rect(
         ? SAT_ERR_INVALID_ARG : SAT_OK;
 }
 
+sat_result_t view_begin(uint16_t, uint16_t, uint16_t, uint16_t) { return SAT_OK; }
+sat_result_t view_end() { return SAT_OK; }
 sat_result_t push_user_clip(const UserClipRequest& req) {
     ++g_user_clip_calls;
     g_last_clip = req;

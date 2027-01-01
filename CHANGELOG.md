@@ -39,6 +39,14 @@ The version is defined once, in the `VERSION` file.
 
 ### Added
 
+- Split screen: `sat_scene_begin_view` draws a 3D scene in a part of the
+  screen, projected around its middle and clipped to it. One `sat_scene_t`
+  serves several views in a frame. `sat_vdp1_view_begin` and
+  `sat_vdp1_view_end` do the same for any VDP1 drawing. Rebuild callers:
+  `sat_scene_t`, `sat_scene3d_faces_t` and `sat_scene3d_prepare_batch_t`
+  have new members.
+- `split_screen_fps` example: a first-person duel in two views, with a VDP2
+  floor for each and a bot until a second player joins.
 - Q16.16 quaternion rotations in `saturn/math3d.h` support axis-angle
   construction, composition, conjugation, normalization, shortest-arc
   interpolation, vector rotation and affine or 4x4 matrices. Physics now

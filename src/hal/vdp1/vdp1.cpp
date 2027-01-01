@@ -230,6 +230,9 @@ void capture_scene_commands() {
  * the world pass, hold additional entries in reserve for the final HUD.
  * A single common check protects EVERY primitive type, including Gouraud
  * whose command is allocated by push_polygon_like. */
+/* First command of the open view, 0 for none (the list starts with its own setup). */
+uint16_t g_view_first = 0u;
+
 inline bool command_slot_unavailable() {
     return static_cast<uint32_t>(g_cmd_count) + 1u +
         (g_overlay_pass ? 0u : g_overlay_reserved) >= g_cmd_capacity;
@@ -375,7 +378,16 @@ void set_erase_enabled(bool enable, uint16_t width, uint16_t height) {
     }
 }
 
+void append_local_coordinate(uint32_t x, uint32_t y) {
+    Command& cmd = g_cmd_buffer[g_cmd_count++];
+    cmd = Command{};
+    cmd.ctrl = saturn::core::compose_polygon_ctrl(0x000Au, false);  // 1010B: local coordinate set
+    cmd.xa = static_cast<int16_t>(x);
+    cmd.ya = static_cast<int16_t>(y);
+}
+
 void begin_frame(uint16_t capacity) {
+    g_view_first = 0u;
     /* A caller must join all workers before beginning another frame. */
 #if SAT_NATIVE_SCENE_COMMANDS
     if(g_command_batch)return;
@@ -423,23 +435,7 @@ void begin_frame(uint16_t capacity) {
         return;
     }
 
-    Command& local_coord = g_cmd_buffer[g_cmd_count++];
-    local_coord.ctrl = saturn::core::compose_polygon_ctrl(0x000Au, false);  // 1010B: local coordinate set
-    local_coord.link = 0;
-    local_coord.pmod = 0;
-    local_coord.colr = 0;
-    local_coord.srca = 0;
-    local_coord.size = 0;
-    local_coord.xa = static_cast<int16_t>(g_width / 2u);
-    local_coord.ya = static_cast<int16_t>(g_height / 2u);
-    local_coord.xb = 0;
-    local_coord.yb = 0;
-    local_coord.xc = 0;
-    local_coord.yc = 0;
-    local_coord.xd = 0;
-    local_coord.yd = 0;
-    local_coord.grda = 0;
-    local_coord.pad = 0;
+    append_local_coordinate(g_width / 2u, g_height / 2u);
 
     Command& sys_clip = g_cmd_buffer[g_cmd_count++];
     sys_clip.ctrl = saturn::core::compose_polygon_ctrl(0x0009u, false);  // 1001B: system clipping coordinate set
@@ -550,6 +546,7 @@ sat_result_t command_rollback(
      * later submit() is the only path writing them to VDP1 VRAM. */
     g_cmd_count=checkpoint->used;
     g_gouraud_count=checkpoint->gouraud_tables;
+    if(g_view_first>g_cmd_count)g_view_first=0u;
     return SAT_OK;
 }
 
@@ -667,6 +664,46 @@ sat_result_t push_user_clip(const UserClipRequest& req) {
     cmd.yd = 0;
     cmd.grda = 0;
     cmd.pad = 0;
+    return SAT_OK;
+}
+
+sat_result_t view_begin(uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+    if (g_cmd_buffer == nullptr) return SAT_ERR_NOT_INITIALIZED;
+    if (width == 0u || height == 0u || ((width | height) & 1u) != 0u ||
+        static_cast<uint32_t>(x) + width > g_width ||
+        static_cast<uint32_t>(y) + height > g_height) {
+        return SAT_ERR_INVALID_ARG;
+    }
+    if (g_view_first != 0u) return SAT_ERR_BUSY;
+#if SAT_NATIVE_SCENE_COMMANDS
+    if (g_command_batch) return SAT_ERR_BUSY;
+#endif
+    const uint16_t before = g_cmd_count;
+    SAT_TRY(push_user_clip({x, y, static_cast<uint16_t>(x + width - 1u), static_cast<uint16_t>(y + height - 1u)}));
+    if (command_slot_unavailable()) {
+        g_cmd_count = before;
+        return SAT_ERR_CAPACITY;
+    }
+    append_local_coordinate(x + width / 2u, y + height / 2u);
+    g_view_first = g_cmd_count;
+    return SAT_OK;
+}
+
+sat_result_t view_end() {
+    if (g_cmd_buffer == nullptr) return SAT_ERR_NOT_INITIALIZED;
+    if (g_view_first == 0u) return SAT_ERR_INVALID_ARG;
+    const uint16_t first = g_view_first;
+    g_view_first = 0u;
+    /* One pass over the finished commands clips every kind of draw alike, and
+     * costs nothing to the code that writes them for a whole screen. */
+    for (uint32_t i = first; i < g_cmd_count; ++i) {
+        Command& cmd = g_cmd_buffer[i];
+        if ((cmd.ctrl & 0x000Fu) < 8u)
+            cmd.pmod = saturn::core::compose_inside_user_clip_pmod(cmd.pmod, true);
+    }
+    /* Without room to put the centre back the caller has to roll the view back. */
+    if (command_slot_unavailable()) return SAT_ERR_CAPACITY;
+    append_local_coordinate(g_width / 2u, g_height / 2u);
     return SAT_OK;
 }
 

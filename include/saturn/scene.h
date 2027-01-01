@@ -49,6 +49,11 @@ typedef struct sat_scene_stats {
     sat_result_t result;
 } sat_scene_stats_t;
 
+/* A part of the screen, in dots from its top left corner. */
+typedef struct sat_scene_view {
+    uint16_t x, y, width, height;
+} sat_scene_view_t;
+
 typedef struct sat_scene {
     sat_scene3d_faces_t faces;
     /* Snapshot the camera fields not already stored by the painter. The
@@ -75,6 +80,7 @@ typedef struct sat_scene {
     uint8_t active;
     uint8_t flushed;
     sat_result_t first_error; /* First actionable frame error. */
+    sat_scene_view_t view;    /* Width 0: the whole screen. */
 } sat_scene_t;
 
 sat_result_t sat_scene_requirements(uint16_t face_capacity,
@@ -90,6 +96,17 @@ sat_result_t sat_scene_init(sat_scene_t* scene,
 sat_result_t sat_scene_begin(sat_scene_t* scene, const sat_camera3d_t* camera,
                              sat_fx16_t near_depth, uint16_t width,
                              uint16_t height, uint16_t overlay_commands);
+/* The same for a scene drawn in a part of the screen, as split screen needs:
+ * projected around the middle of `view` and clipped to it. Give the camera the
+ * aspect of the view. One sat_scene_t serves any number of views in a frame,
+ * each begun after the flush of the one before; they share the command list,
+ * and each takes three commands more than its faces (see sat_vdp1_view_begin,
+ * whose rules for the rectangle apply). Reserve the same overlay in all of
+ * them. An error of the flush leaves the views before it drawn.
+ * sat_scene_replay_view_item and native command batches are not supported. */
+sat_result_t sat_scene_begin_view(sat_scene_t* scene, const sat_camera3d_t* camera,
+                                  sat_fx16_t near_depth, const sat_scene_view_t* view,
+                                  uint16_t overlay_commands);
 sat_result_t sat_scene_submit_quad(sat_scene_t* scene, const sat_quad3_t* quad,
                                    const sat_scene3d_material_t* material,
                                    uint16_t pass);

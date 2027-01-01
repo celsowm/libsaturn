@@ -134,6 +134,8 @@ sat_result_t push_distorted_sprite(const DistortedSpriteRequest& req) {
 }
 UserClipRequest g_last_clip{};
 int g_clip_calls = 0;
+sat_result_t view_begin(uint16_t, uint16_t, uint16_t, uint16_t) { return SAT_OK; }
+sat_result_t view_end() { return SAT_OK; }
 sat_result_t push_user_clip(const UserClipRequest& req) {
     g_last_clip = req;
     ++g_clip_calls;

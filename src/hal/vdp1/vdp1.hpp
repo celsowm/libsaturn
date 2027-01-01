@@ -106,6 +106,9 @@ void command_stats(uint16_t& used, uint16_t& capacity,
                    uint16_t& overlay_reserved, bool& overlay_pass);
 sat_result_t begin_overlay_pass();
 sat_result_t push_user_clip(const UserClipRequest& req);
+/* See sat_vdp1_view_begin. */
+sat_result_t view_begin(uint16_t x, uint16_t y, uint16_t width, uint16_t height);
+sat_result_t view_end();
 sat_result_t push_sprite(const SpriteRequest& req);
 /* The commands push_sprite would write for each glyph of an ASCII string
  * drawn from the 96 font textures (pen at native x, y), with the same checks

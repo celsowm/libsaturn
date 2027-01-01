@@ -1,4 +1,5 @@
 #include "saturn/scene.h"
+#include "saturn/video.h"
 #include "src/graphics/3d/scene/faces_flush.hpp"
 #include "src/graphics/3d/scene/frame_result.hpp"
 
@@ -60,7 +61,28 @@ extern "C" sat_result_t sat_scene_begin(sat_scene_t* scene,
         if (scene->first_error == SAT_OK) scene->first_error = reserve;
         return reserve;
     }
+    scene->view = {};
     scene->active = 1;
+    return SAT_OK;
+}
+
+extern "C" sat_result_t sat_scene_begin_view(sat_scene_t* scene,
+                                               const sat_camera3d_t* camera,
+                                               sat_fx16_t near_depth,
+                                               const sat_scene_view_t* view,
+                                               uint16_t overlay_commands) {
+    if (!view || !view->width || !view->height ||
+        ((view->width | view->height) & 1u)) return SAT_ERR_INVALID_ARG;
+    SAT_TRY(sat_scene_begin(scene, camera, near_depth, view->width, view->height, overlay_commands));
+    const sat_result_t st = sat_scene3d_faces_set_view(
+        &scene->faces, static_cast<uint16_t>(view->x + view->width / 2u),
+        static_cast<uint16_t>(view->y + view->height / 2u), sat_video_width(), sat_video_height());
+    if (st != SAT_OK) {
+        scene->faces.active = 0u;
+        scene->active = 0u;
+        return st;
+    }
+    scene->view = *view;
     return SAT_OK;
 }
 
@@ -214,7 +236,15 @@ static sat_result_t flush_scene(sat_scene_t* scene,bool trusted) {
             scene->faces.count=0u;
             st=marked;
         } else {
-            st=saturn::internal::faces_flush(&scene->faces,queue_valid);
+            const sat_scene_view_t& view=scene->view;
+            if(view.width)st=sat_vdp1_view_begin(view.x,view.y,view.width,view.height);
+            if(st==SAT_OK) {
+                st=saturn::internal::faces_flush(&scene->faces,queue_valid);
+                if(st==SAT_OK && view.width)st=sat_vdp1_view_end();
+            } else {
+                scene->faces.active=0u;
+                scene->faces.count=0u;
+            }
             if(st!=SAT_OK) {
 #if SAT_NATIVE_SCENE_COMMANDS
                 if(scene->faces.native_batch && scene->faces.native_batch->active)
@@ -368,6 +398,8 @@ extern "C" sat_result_t sat_scene_queue_camera_view_material(
 extern "C" sat_result_t sat_scene_replay_view_item(
     sat_scene_t* scene, const sat_view_cache_item_t* item) {
     if (!scene || !scene->active || !item) return SAT_ERR_INVALID_ARG;
+    /* It draws at once, and a view only opens at the flush. */
+    if (scene->view.width) return record_frame_result(scene, SAT_ERR_UNSUPPORTED);
     const sat_result_t st = sat_draw_quad2_polygon(&item->quad, item->color);
     if (st == SAT_OK) ++scene->replayed_items;
     else if (st == SAT_ERR_CAPACITY) ++scene->rejected_faces;
