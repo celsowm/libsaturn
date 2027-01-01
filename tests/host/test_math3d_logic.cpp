@@ -61,6 +61,8 @@ TEST(fx_div_signed_boundaries) {
         for (int32_t b : values) {
             const int64_t expected = b ? static_cast<int64_t>(a) * SAT_FX16_ONE / b : 0;
             ASSERT_EQ(sat_fx16_div(a, b), static_cast<sat_fx16_t>(expected));
+            if (b > SAT_FX16_ONE || b < -SAT_FX16_ONE)
+                ASSERT_EQ(sat_fx16_div_unchecked(a, b), static_cast<sat_fx16_t>(expected));
         }
     }
     for (int32_t b = 1; b <= SAT_FX16_ONE; ++b) {
@@ -453,6 +455,16 @@ TEST(dot_rounds_once_and_wraps) {
     ASSERT_EQ(sat_vec3_dot(&extreme, &a), -98304);
     ASSERT_EQ(sat_vec3_dot(nullptr, &a), 0);
     ASSERT_EQ(sat_vec3_dot(&a, nullptr), 0);
+
+    const sat_vec3_t left[] = {a, a, b, extreme, extreme};
+    const sat_vec3_t right[] = {b, negative, b, extreme, a};
+    sat_fx16_t out[6] = {7, 7, 7, 7, 7, 7};
+    sat_vec3_dot_array(out, left, right, 0);
+    sat_vec3_dot_array(out, nullptr, right, 5);
+    ASSERT_EQ(out[0], 7);
+    sat_vec3_dot_array(out, left, right, 5);
+    for (int i = 0; i < 5; ++i) ASSERT_EQ(out[i], sat_vec3_dot(&left[i], &right[i]));
+    ASSERT_EQ(out[5], 7);
 }
 
 TEST(vec3_dot_and_cross_follow_the_right_hand_rule) {

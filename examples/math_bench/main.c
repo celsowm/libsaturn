@@ -9,7 +9,8 @@
 #endif
 
 enum { COUNT = 256, REPEATS = 8, TRIALS = 7 };
-enum { MUL, DIV, SQRT, SQRT_WIDE, DOT, LENGTH, NORMALIZE, SINCOS, AFFINE, OPERATIONS };
+enum { MUL, DIV, SQRT, SQRT_WIDE, DOT, LENGTH, NORMALIZE, SINCOS, AFFINE,
+       DIV_UNCHECKED, DOT_ARRAY, OPERATIONS };
 enum { SATURN, OTHER };
 #ifdef MATH_BENCH_DIVISOR
 #define DIVISOR(i) SAT_FX16(MATH_BENCH_DIVISOR)
@@ -36,6 +37,7 @@ typedef struct {
     sat_vec3_t normalized[COUNT];
     sat_fx16_t sine[COUNT], cosine[COUNT];
     sat_affine3_t affine[COUNT];
+    sat_fx16_t div_unchecked[COUNT], dot_array[COUNT];
 } output_t;
 
 struct {
@@ -82,11 +84,15 @@ static sat_affine3_t matrix(uint16_t angle, sat_vec3_t p) {
 } while (0)
 
 _Static_assert(sizeof(input_t) == 35 * sizeof(int32_t) * COUNT, "input layout");
-_Static_assert(sizeof(output_t) == 23 * sizeof(int32_t) * COUNT, "output layout");
+_Static_assert(sizeof(output_t) == 25 * sizeof(int32_t) * COUNT, "output layout");
 
 #ifdef MATH_BENCH_JO_MAT4
 static sat_mat4_t sat_left[COUNT], sat_right[COUNT], sat_composed[COUNT];
 #endif
+
+/* Separate arrays, like the other libraries. Inside input_t GCC derives one
+ * pointer from the other on every iteration. */
+static sat_vec3_t sat_vectors[COUNT], sat_others[COUNT];
 
 static void measure_saturn(int trial) {
     const input_t* in = &g_math_bench.inputs;
@@ -95,7 +101,7 @@ static void measure_saturn(int trial) {
     MEASURE(SATURN, DIV, out->div[i] = sat_fx16_div(in->a[i], DIVISOR(i)));
     MEASURE(SATURN, SQRT, out->root[i] = sat_fx16_sqrt(in->root[i]));
     MEASURE(SATURN, SQRT_WIDE, out->wide[i] = sat_fx16_sqrt(in->wide[i]));
-    MEASURE(SATURN, DOT, out->dot[i] = sat_vec3_dot(&in->v[i], &in->w[i]));
+    MEASURE(SATURN, DOT, out->dot[i] = sat_vec3_dot(&sat_vectors[i], &sat_others[i]));
     MEASURE(SATURN, LENGTH, out->length[i] = sat_vec3_length(&in->v[i]));
     MEASURE(SATURN, NORMALIZE, sat_vec3_normalize(&out->normalized[i], &in->v[i]));
     MEASURE(SATURN, SINCOS, sat_sincos16(in->angle[i], &out->sine[i], &out->cosine[i]));
@@ -104,6 +110,13 @@ static void measure_saturn(int trial) {
 #else
     MEASURE(SATURN, AFFINE, sat_affine3_multiply(&out->affine[i], &in->left[i], &in->right[i]));
 #endif
+    MEASURE(SATURN, DIV_UNCHECKED,
+            out->div_unchecked[i] = sat_fx16_div_unchecked(in->a[i], DIVISOR(i)));
+    /* One call covers the whole batch. */
+    MEASURE(SATURN, DOT_ARRAY, {
+        sat_vec3_dot_array(out->dot_array, sat_vectors, sat_others, COUNT);
+        break;
+    });
 }
 
 #ifdef MATH_BENCH_YAUL
@@ -143,6 +156,8 @@ static void measure_other(int trial) {
     MEASURE(OTHER, NORMALIZE, fix16_vec3_normalized(&vectors[i], &normalized[i]));
     MEASURE(OTHER, SINCOS, fix16_sincos((angle_t)in->angle[i], &out->sine[i], &out->cosine[i]));
     MEASURE(OTHER, AFFINE, fix16_mat43_mul(&left[i], &right[i], &composed[i]));
+    MEASURE(OTHER, DIV_UNCHECKED, out->div_unchecked[i] = fix16_div(in->a[i], DIVISOR(i)));
+    MEASURE(OTHER, DOT_ARRAY, out->dot_array[i] = fix16_vec3_dot(&vectors[i], &other[i]));
 }
 
 static void export_other(sat_vec3_t large) {
@@ -187,6 +202,8 @@ int main(void) {
         in->root[i] = in->wide[i] >> 1;
         in->v[i] = vector();
         in->w[i] = vector();
+        sat_vectors[i] = in->v[i];
+        sat_others[i] = in->w[i];
         in->angle[i] = random_word() >> 16;
         in->left[i] = matrix(in->angle[i], in->v[i]);
         in->right[i] = matrix(random_word() >> 16, in->w[i]);

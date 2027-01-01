@@ -143,6 +143,27 @@ checks the quotient range and handles zero and overflow. Writing DVSR
 before the range check lets both paths reuse the divisor and keeps the
 register address outside the measured loop.
 
+### Unchecked division and dot product arrays
+
+`sat_fx16_div_unchecked` drops the zero and range checks. Its caller
+guarantees a nonzero divisor and a representable quotient, as with the
+other two libraries. `sat_vec3_dot` now assumes SR.S is clear and
+`sat_vec3_dot_array` handles contiguous pairs in one loop. The comparison
+libraries use their ordinary scalar calls in the `div_unchecked` and
+`dot_array` rows. The LibSaturn vectors use separate arrays, as the other
+libraries already did. Inside one structure GCC derived one pointer from
+the other on every iteration, about one cycle per call.
+
+| Operation | LibSaturn ticks | Jo ticks | Yaul ticks |
+| --- | ---: | ---: | ---: |
+| Checked divide | 529 | 449 | 513 |
+| Unchecked divide | 433 | 449 | 513 |
+| Dot product | 369 | 369 | 449 |
+| Dot product array | 304–305 | 401 | 449 |
+
+These timings describe Ymir, which completes a division immediately. The
+hardware takes 39 cycles from the DVDNTL write.
+
 ## First Yaul comparison
 
 Ymir at `e4a0e079`, SH-2 GCC 13.2.0 with `-O2`, libyaul develop at

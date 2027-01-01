@@ -10,7 +10,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-OPERATIONS = ("mul", "div", "sqrt", "sqrt_wide", "dot", "length", "normalize", "sincos", "affine")
+OPERATIONS = ("mul", "div", "sqrt", "sqrt_wide", "dot", "length", "normalize", "sincos", "affine",
+              "div_unchecked", "dot_array")
 ONE = 65536
 
 
@@ -30,6 +31,7 @@ def reference(a, b, root, wide, v, w, angle, left, right):
         (sum(x * y for x, y in zip(v, w)) // ONE,), (length,),
         tuple(x * ONE / length for x in v),
         (math.sin(radians) * ONE, math.cos(radians) * ONE), affine,
+        (math.trunc(a * ONE / b),), (sum(x * y for x, y in zip(v, w)) // ONE,),
     )
 
 
@@ -55,8 +57,9 @@ def decode(data, comparison="libyaul"):
     report = {"inputs": count, "repeats": repeats, "trials": trials, "frt_hz": frequency}
     names = ("libsaturn", comparison)[:libraries]
     for index, name in enumerate(names):
-        actual = [(*scalars, sine + cosine, matrix)
-                  for *scalars, sine, cosine, matrix in columns((1, 1, 1, 1, 1, 1, 3, 1, 1, 12))]
+        actual = [(*scalars, sine + cosine, matrix, unchecked, dots)
+                  for *scalars, sine, cosine, matrix, unchecked, dots in columns(
+                      (1, 1, 1, 1, 1, 1, 3, 1, 1, 12, 1, 1))]
         results = {}
         for op, key in enumerate(OPERATIONS):
             samples = ticks[index][op]
@@ -66,7 +69,7 @@ def decode(data, comparison="libyaul"):
             for observed, target in zip(actual, expected):
                 errors.extend(abs(x - y) for x, y in zip(observed[op], target[op]))
             maximum = max(errors)
-            if (key in ("mul", "div", "dot", "sqrt") or
+            if (key in ("mul", "div", "dot", "sqrt", "div_unchecked", "dot_array") or
                     (key == "sqrt_wide" and name != "libyaul")) and maximum:
                 raise ValueError(f"{name} {key} disagrees with the integer reference")
             results[key] = {
@@ -137,9 +140,9 @@ def main():
     print(f"Length of (260, 0, 0) = {report['length_260']}")
     for name in ("libsaturn", "libyaul", "joengine"):
         if name in report:
-            print(f"\n{name:12} Median ticks    Max LSB    RMS LSB")
+            print(f"\n{name:13} Median ticks    Max LSB    RMS LSB")
             for key, row in report[name].items():
-                print(f"{key:12} {row['median_ticks']:12} {row['max_error_lsb']:10.4f} "
+                print(f"{key:13} {row['median_ticks']:12} {row['max_error_lsb']:10.4f} "
                       f"{row['rms_error_lsb']:10.4f}")
 
 

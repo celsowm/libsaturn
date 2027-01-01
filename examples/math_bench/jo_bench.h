@@ -50,6 +50,8 @@ static void measure_other(int trial) {
         out->cosine[i] = cosine;
     });
     MEASURE(OTHER, AFFINE, jo_matrix_mul(&left[i], &right[i], &composed[i]));
+    MEASURE(OTHER, DIV_UNCHECKED, out->div_unchecked[i] = jo_fixed_div(in->a[i], DIVISOR(i)));
+    MEASURE(OTHER, DOT_ARRAY, out->dot_array[i] = jo_vector_fixed_dot(&vectors[i], &other[i]));
 }
 
 static void export_other(sat_vec3_t large) {

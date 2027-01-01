@@ -104,6 +104,19 @@ static inline sat_fx16_t sat_fx16_div(sat_fx16_t a, sat_fx16_t b) {
 #endif
 }
 
+/* sat_fx16_div without the range check. The caller guarantees b != 0 and a
+ * quotient that fits in Q16.16, which always holds when |b| > SAT_FX16_ONE.
+ * Outside that contract the result is unspecified. */
+static inline sat_fx16_t sat_fx16_div_unchecked(sat_fx16_t a, sat_fx16_t b) {
+#if defined(__sh__)
+    if (__builtin_constant_p(b)) return sat_fx16_div(a, b);
+    *(volatile uint32_t*)SAT_DETAIL_DIVU_DIVISOR = (uint32_t)b;
+    return sat_detail_divu_scaled(a);
+#else
+    return sat_fx16_div(a, b);
+#endif
+}
+
 /* Exact floor for positive Q16.16 inputs, zero otherwise. On SH-2 the
  * square root, vector length and normalization may use the divider. */
 sat_fx16_t sat_fx16_sqrt(sat_fx16_t v);
@@ -140,35 +153,62 @@ void sat_vec3_add(sat_vec3_t* out, const sat_vec3_t* a, const sat_vec3_t* b);
 void sat_vec3_sub(sat_vec3_t* out, const sat_vec3_t* a, const sat_vec3_t* b);
 void sat_vec3_scale(sat_vec3_t* out, const sat_vec3_t* a, sat_fx16_t s);
 /* Round the sum of all three products down once. The result wraps to
- * signed Q16.16 and is zero for a null input. */
+ * signed Q16.16 and is zero for a null input. MAC.L needs SR.S clear, as it
+ * is in all compiled code. Assembly that sets S must clear it before
+ * calling back into C. */
 static inline sat_fx16_t sat_vec3_dot(const sat_vec3_t* a, const sat_vec3_t* b) {
     if (!a || !b) return 0;
 #if defined(__sh__)
-    uint32_t sr;
-    __asm__ volatile("stc sr,%0" : "=r"(sr));
-    if (__builtin_expect((sr & 2u) == 0, 1)) {
-        /* Separate post-increment registers are required even for a == b. */
-        uint32_t high, low;
-        __asm__ volatile(
-            "clrmac\n\t"
-            "mac.l @%0+,@%1+\n\t"
-            "mac.l @%0+,@%1+\n\t"
-            "mac.l @%0+,@%1+\n\t"
-            "sts mach,%2\n\t"
-            "sts macl,%3\n\t"
-            "xtrct %2,%3"
-            : "+&r"(a), "+&r"(b), "=&r"(high), "=&r"(low)
-            :
-            : "mach", "macl", "memory");
-        return (sat_fx16_t)low;
-    }
-#endif
-    /* With saturation enabled, use the same full-width sum as the host.
-     * Unsigned accumulation retains bits 16..47 even on signed overflow. */
+    /* Separate post-increment registers are required even for a == b. */
+    uint32_t high, low;
+    __asm__ volatile(
+        "clrmac\n\t"
+        "mac.l @%0+,@%1+\n\t"
+        "mac.l @%0+,@%1+\n\t"
+        "mac.l @%0+,@%1+\n\t"
+        "sts mach,%2\n\t"
+        "sts macl,%3\n\t"
+        "xtrct %2,%3"
+        : "+&r"(a), "+&r"(b), "=&r"(high), "=&r"(low)
+        :
+        : "mach", "macl", "memory");
+    return (sat_fx16_t)low;
+#else
+    /* Unsigned accumulation retains bits 16..47 even on signed overflow. */
     const uint64_t sum = (uint64_t)((int64_t)a->x * b->x) +
                          (uint64_t)((int64_t)a->y * b->y) +
                          (uint64_t)((int64_t)a->z * b->z);
     return (sat_fx16_t)(sum >> 16);
+#endif
+}
+
+/* out[i] = sat_vec3_dot(&a[i], &b[i]) for count contiguous pairs. a and b
+ * may be the same array. out must not overlap either one. A null pointer
+ * leaves out untouched. */
+static inline void sat_vec3_dot_array(sat_fx16_t* out, const sat_vec3_t* a,
+                                      const sat_vec3_t* b, uint32_t count) {
+    if (!out || !a || !b || !count) return;
+#if defined(__sh__)
+    uint32_t high, low;
+    __asm__ volatile(
+        "1:\n\t"
+        "clrmac\n\t"
+        "mac.l @%0+,@%1+\n\t"
+        "mac.l @%0+,@%1+\n\t"
+        "mac.l @%0+,@%1+\n\t"
+        "dt %3\n\t"
+        "sts mach,%4\n\t"
+        "sts macl,%5\n\t"
+        "xtrct %4,%5\n\t"
+        "mov.l %5,@%2\n\t"
+        "bf.s 1b\n\t"
+        "add #4,%2"
+        : "+&r"(a), "+&r"(b), "+&r"(out), "+&r"(count), "=&r"(high), "=&r"(low)
+        :
+        : "mach", "macl", "t", "memory");
+#else
+    for (uint32_t i = 0; i < count; ++i) out[i] = sat_vec3_dot(&a[i], &b[i]);
+#endif
 }
 
 /* Right-handed cross product: out = a x b. */
