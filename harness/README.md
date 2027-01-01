@@ -360,6 +360,15 @@ example that watches for it) on every scripted run. To check the conversion,
 run `examples/input_debug` under a script whose current line is `NONE` and
 confirm every HELD bit reads 0.
 
+### Screenshots and frame rate
+
+`scripts/ymir_shots.py` wraps the probe for everyday checks: it runs a built
+example (or any disc, with `--cue`, `--bin` and `--map`), plays a pad script,
+saves the screenshots with a contact sheet and prints the frame rate.
+
+    python3 harness/scripts/ymir_shots.py vf3_fight --ram-cart 4m \
+        --pad harness/scripts/vf3_fight_win.pad --shots 500 800-1000:100 --out /tmp/shots
+
 ## Backup RAM / save persistence
 
 The probe can attach a real file-backed 32 KiB internal Backup RAM image with

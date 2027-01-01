@@ -163,6 +163,17 @@ both sides the faces that culling would still turn into holes. Akira's head band
 ends in four loose squares that the game animates; here they are joined into one
 ribbon and laid on the back.
 
+## Checking the result
+
+    python examples/vf3_fight/host/compare.py wolf --clip 9 --frames 0,40 --out wolf.png
+    python harness/scripts/ymir_shots.py vf3_fight --ram-cart 4m \
+        --pad harness/scripts/vf3_fight_win.pad --shots 500 1000 1450 --out shots
+
+The first draws the converted fighter beside the game's model in the same pose.
+The second runs the disc in the Ymir probe, takes screenshots and measures the
+frame rate; `vf3_fight_win.pad` has Akira win the round and `vf3_fight_lose.pad`
+has him lose it.
+
 ## Music
 
 Lion's stage theme plays as CD audio (track 2 of a mixed-mode disc). It is
