@@ -198,6 +198,7 @@ typedef struct sat_scene3d_faces {
      * and by sat_scene3d_faces_set_view for a part of it. */
     uint16_t center_x, center_y;
     uint16_t reach_x, reach_y;
+    uint8_t part_of_screen; /* nonzero in a view: project for width x height, not the screen */
 } sat_scene3d_faces_t;
 
 /* Call after begin and before any face, with an already reserved frame batch.
@@ -566,6 +567,7 @@ typedef struct sat_scene3d_prepare_batch {
     /* As in the scene; all 0 for a batch of the whole screen. */
     uint16_t center_x, center_y;
     uint16_t reach_x, reach_y;
+    uint8_t part_of_screen; /* nonzero in a view: project for width x height, not the screen */
 } sat_scene3d_prepare_batch_t;
 
 sat_result_t sat_scene3d_prepare_batch_init(

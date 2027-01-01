@@ -125,6 +125,15 @@ bool valid_material(const sat_scene3d_material_t& m) {
          m.color_calc_slot<8u || m.color_calc_slot==SAT_VDP2_SPRITE_ADD);
 }
 
+/* sat_project_vertices maps to the whole screen; a view has a size of its own. */
+sat_result_t project_points(const sat_scene3d_faces_t& scene,const sat_vec3_t* points,
+                            uint16_t count,sat_projected_vertex_t* out) {
+    if(!scene.part_of_screen)return sat_project_vertices(&scene.view_proj,points,count,out);
+    saturn::core::render3d::project_vertices(scene.view_proj.m,points,count,
+        static_cast<int16_t>(scene.width),static_cast<int16_t>(scene.height),out);
+    return SAT_OK;
+}
+
 bool within_reach(const sat_scene3d_faces_t& scene,int32_t x,int32_t y) {
     const int32_t bx=scene.reach_x,by=scene.reach_y;
     return x>=-bx && x<=bx && y>=-by && y<=by;
@@ -927,6 +936,7 @@ extern "C" sat_result_t sat_scene3d_faces_begin(
     scene->eye=*eye;scene->forward=*forward;
     scene->near_depth=near_depth;scene->width=width;scene->height=height;
     scene->center_x=static_cast<uint16_t>(width/2u);scene->center_y=static_cast<uint16_t>(height/2u);
+    scene->part_of_screen=0u;
     scene->reach_x=static_cast<uint16_t>(saturn::core::render3d::offscreen_bound(width));
     scene->reach_y=static_cast<uint16_t>(saturn::core::render3d::offscreen_bound(height));
     scene->active=1u;
@@ -943,6 +953,7 @@ extern "C" sat_result_t sat_scene3d_faces_set_view(
         return SAT_ERR_UNSUPPORTED;
     const int32_t wide=offscreen_bound(screen_width),tall=offscreen_bound(screen_height);
     scene->center_x=center_x;scene->center_y=center_y;
+    scene->part_of_screen=1u;
     scene->reach_x=static_cast<uint16_t>(wide<range_x?wide:range_x);
     scene->reach_y=static_cast<uint16_t>(tall<range_y?tall:range_y);
     return SAT_OK;
@@ -998,8 +1009,7 @@ extern "C" sat_result_t sat_scene3d_faces_submit_quad(
         return SAT_ERR_INVALID_ARG;
     if (!remaining(scene)) return SAT_ERR_CAPACITY;
     sat_projected_vertex_t screen[4]={};
-    const sat_result_t st=sat_project_vertices(
-        &scene->view_proj,world->v,4u,screen);
+    const sat_result_t st=project_points(*scene,world->v,4u,screen);
     if (st!=SAT_OK) return st;
     const uint16_t indices[4]={0u,1u,2u,3u};
     const sat_vec3_t* const corners[4]={
@@ -1378,8 +1388,7 @@ static sat_result_t submit_instance(
     const uint16_t projection_start=saturn::hal::sh2::frt::counter();
 #endif
     if (!instance->pre_projected) {
-        const sat_result_t projected=sat_project_vertices(
-            &scene->view_proj,world,mesh->vertex_count,screen_scratch);
+        const sat_result_t projected=project_points(*scene,world,mesh->vertex_count,screen_scratch);
         if (projected!=SAT_OK) return projected;
     }
 #if SAT_PROFILE_METRICS
@@ -1736,6 +1745,7 @@ extern "C" sat_result_t sat_scene3d_prepare_batch_execute(
     if(batch->reach_x) {
         prepared.center_x=batch->center_x;prepared.center_y=batch->center_y;
         prepared.reach_x=batch->reach_x;prepared.reach_y=batch->reach_y;
+        prepared.part_of_screen=batch->part_of_screen;
     }
     prepared.native_commands=batch->native_commands;
     if(bounded) {
@@ -1799,6 +1809,7 @@ extern "C" sat_result_t sat_scene3d_prepare_batch_slice(
     out_slice->center_y = source->center_y;
     out_slice->reach_x = source->reach_x;
     out_slice->reach_y = source->reach_y;
+    out_slice->part_of_screen = source->part_of_screen;
     out_slice->dispatch = source->dispatch;
     return SAT_OK;
 }

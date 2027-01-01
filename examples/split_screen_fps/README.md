@@ -38,7 +38,7 @@ Saturn, and its divider takes no time.
 | Added faces per view | Two views | One view |
 |---:|---:|---:|
 | 0 | 60 | 60 |
-| 192 | 41 | 60 |
+| 192 | 45 | 60 |
 | 384 | 26 | 49 |
 | 576 | 18 | 35 |
 

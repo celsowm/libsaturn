@@ -38,6 +38,15 @@ bool valid_render(const sat_indexed_solid_render3d_t* p) {
             p->color_calc_slot < 8u || p->color_calc_slot == SAT_VDP2_SPRITE_ADD);
 }
 
+/* sat_project_quad maps to the whole screen; a split-screen view is smaller. */
+sat_result_t project_for(const sat_indexed_solid_render3d_t& p,const sat_quad3_t& quad,sat_quad2_t* out) {
+    const sat_video_config_t& cfg=saturn::core::g_state.config;
+    if(!saturn::core::g_state.initialized || (cfg.width==p.width && cfg.height==p.height))
+        return sat_project_quad(p.view_proj,&quad,out);
+    return saturn::core::render3d::project_quad(p.view_proj->m,&quad,
+        static_cast<int16_t>(p.width),static_cast<int16_t>(p.height),out) ? SAT_OK : SAT_ERR_UNSUPPORTED;
+}
+
 /* Corners are clamped to +/-2047 when projected, which bends the edges of any
  * face that reaches that far out and is the common case close to a wall: the
  * clamped polygon then covers things it should not. Cutting the face against
@@ -63,9 +72,7 @@ SideVertex side_vertex(const sat_indexed_solid_render3d_t* p,const sat_vec3_t& v
  * the eye. An edge crossing the near plane may still reach the screen.
  * Leave a small margin for fixed-point projection and sprite edges. */
 bool outside_screen(const sat_indexed_solid_render3d_t* p,const sat_quad3_t& quad) {
-    const auto& cfg=saturn::core::g_state.config;
-    if(!saturn::core::g_state.initialized || cfg.width!=p->width || cfg.height!=p->height)
-        return false;
+    if(!saturn::core::g_state.initialized) return false;
     unsigned common=15u;
     for(const auto& corner:quad.v) {
         const SideVertex v=side_vertex(p,corner);
@@ -218,18 +225,14 @@ sat_result_t for_each_visible_piece(const sat_quad3_t* quad,
     sat_result_t st=sat_clip_quad_near(
         quad,&p->eye,&p->forward,p->near_depth,pieces,&piece_count);
     if(st!=SAT_OK) return st;
-    /* sat_project_quad projects for the configured screen; reuse the side
-     * clipper's transforms only when that is the screen being clipped to. */
-    const sat_video_config_t& cfg=saturn::core::g_state.config;
-    const bool reuse=saturn::core::g_state.initialized &&
-        cfg.width==p->width && cfg.height==p->height;
+    const bool reuse=saturn::core::g_state.initialized;
     for(uint8_t near_piece=0u;near_piece<piece_count;++near_piece) {
         sat_quad3_t boxed[8];
         sat_quad2_t boxed_screen[8];
         bool boxed_projected=false;
         const uint8_t boxed_count=side_clip_piece(p,pieces[near_piece],boxed,
-            reuse?boxed_screen:nullptr,static_cast<int16_t>(cfg.width),
-            static_cast<int16_t>(cfg.height),&boxed_projected);
+            reuse?boxed_screen:nullptr,static_cast<int16_t>(p->width),
+            static_cast<int16_t>(p->height),&boxed_projected);
         for(uint8_t b=0u;b<boxed_count;++b) {
             const sat_quad3_t& piece=boxed[b];
             sat_quad2_t projected;
@@ -237,7 +240,7 @@ sat_result_t for_each_visible_piece(const sat_quad3_t* quad,
             uint8_t visible_count=0u;
             if(boxed_projected) projected=boxed_screen[b];
             else {
-                st=sat_project_quad(p->view_proj,&piece,&projected);
+                st=project_for(*p,piece,&projected);
                 if(st==SAT_ERR_UNSUPPORTED) continue;
                 if(st!=SAT_OK) return st;
             }
@@ -320,6 +323,8 @@ extern "C" sat_result_t sat_draw_polygon_quad3_effects(
     if (captured(quad,SAT_SCENE3D_RGB,rgb555,nullptr,nullptr,
                  SAT_INDEXED_SOLID_OPAQUE,nullptr,&queued,flags))
         return queued;
+    /* A wall beside or behind the camera costs four transforms, not a clip. */
+    if(outside_screen(p,*quad)) return SAT_OK;
     return for_each_visible_piece(quad,p,[rgb555,flags](
         const sat_quad3_t&,const sat_quad2_t&,const sat_quad2_t& piece) {
         return sat_draw_quad2_polygon_effects(&piece,rgb555,flags);
@@ -415,6 +420,7 @@ extern "C" sat_result_t sat_draw_polygon_quad3_gouraud_effects(
     if (captured(quad,SAT_SCENE3D_RGB,rgb555,nullptr,nullptr,
                  SAT_INDEXED_SOLID_OPAQUE,gouraud,&queued,flags))
         return queued;
+    if(outside_screen(p,*quad)) return SAT_OK;
     const int drop=dominant_axis(*quad);
     Point2 original[4];
     for (int k=0;k<4;++k) original[k]=flat_point(quad->v[k],drop);
@@ -583,7 +589,7 @@ static sat_result_t draw_textured_quad(
     }
 
     sat_quad2_t projected;
-    const sat_result_t proj=sat_project_quad(p->view_proj,quad,&projected);
+    const sat_result_t proj=project_for(*p,*quad,&projected);
     if(proj==SAT_ERR_UNSUPPORTED)
         return fallback_rgb555 ? saturn::core::validate_polygon_effects(fallback_rgb555,fallback_effects(p)) : SAT_OK;
     if(proj!=SAT_OK) return proj;
@@ -726,7 +732,6 @@ sat_result_t draw_tiled_grid(const sat_quad3_t& quad,const sat_indexed_solid_ren
         in_front[k]=depth>=p->near_depth;
         state[k]=kUnknown;
     }
-    const sat_video_config_t& cfg=saturn::core::g_state.config;
     const bool shared_projection=saturn::core::g_state.initialized;
     for(uint8_t i=0u;i<n*n;++i) {
         const uint8_t row=static_cast<uint8_t>(i>>(n==8u?3u:n==4u?2u:1u));
@@ -750,7 +755,7 @@ sat_result_t draw_tiled_grid(const sat_quad3_t& quad,const sat_indexed_solid_ren
                 if(state[k]==kUnknown)
                     state[k]=saturn::core::render3d::project_native(
                         p->view_proj->m,point[k].x,point[k].y,point[k].z,
-                        static_cast<int16_t>(cfg.width),static_cast<int16_t>(cfg.height),
+                        static_cast<int16_t>(p->width),static_cast<int16_t>(p->height),
                         &px[k],&py[k]) ? kProjected : kUnprojectable;
                 if(state[k]!=kProjected) visible=false;
                 else { projected.x[c]=px[k]; projected.y[c]=py[k]; }
@@ -758,7 +763,7 @@ sat_result_t draw_tiled_grid(const sat_quad3_t& quad,const sat_indexed_solid_ren
         } else if(visible) {
             const sat_quad3_t cell={{point[corner[0]],point[corner[1]],
                                      point[corner[2]],point[corner[3]]}};
-            const sat_result_t proj=sat_project_quad(p->view_proj,&cell,&projected);
+            const sat_result_t proj=project_for(*p,cell,&projected);
             if(proj==SAT_ERR_UNSUPPORTED) visible=false;
             else if(proj!=SAT_OK) return proj;
         }

@@ -103,7 +103,9 @@ sat_result_t sat_scene_begin(sat_scene_t* scene, const sat_camera3d_t* camera,
  * and each takes three commands more than its faces (see sat_vdp1_view_begin,
  * whose rules for the rectangle apply). Reserve the same overlay in all of
  * them. An error of the flush leaves the views before it drawn.
- * sat_scene_replay_view_item and native command batches are not supported. */
+ * sat_scene_replay_view_item, pre-projected instances (sat_project_vertices
+ * and its like map to the whole screen) and native command batches are not
+ * supported. */
 sat_result_t sat_scene_begin_view(sat_scene_t* scene, const sat_camera3d_t* camera,
                                   sat_fx16_t near_depth, const sat_scene_view_t* view,
                                   uint16_t overlay_commands);

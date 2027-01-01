@@ -335,6 +335,7 @@ extern "C" sat_result_t sat_scene_prepare_batch_async(
     batch->center_y = scene->faces.center_y;
     batch->reach_x = scene->faces.reach_x;
     batch->reach_y = scene->faces.reach_y;
+    batch->part_of_screen = scene->faces.part_of_screen;
 #if SAT_PROFILE_METRICS
     const uint16_t publish_start=saturn::hal::sh2::frt::counter();
 #endif

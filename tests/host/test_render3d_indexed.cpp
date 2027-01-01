@@ -1028,11 +1028,13 @@ static void configured_screen_reuses_side_clip_transforms() {
     EQ(g_project_calls,0);CHECK(g_screen_in_count>=1);
     for(int n=0;n<g_screen_in_count;++n)
         for(int i=0;i<4;++i) CHECK(g_screen_in[n].x[i]<=1025 && g_screen_in[n].x[i]>=-1025);
-    /* Another screen size keeps the projector. */
+    /* A view smaller than the screen projects for its own size. */
     reset();
-    p.width=352u;
+    p.height=112u;
     EQ(sat_draw_polygon_quad3(&small,&p,0x8421u),SAT_OK);
-    EQ(g_project_calls,1);
+    EQ(g_project_calls,0);EQ(g_screen_in_count,1);
+    CHECK(saturn::core::render3d::project_quad(perspective.m,&small,320,112,&expected));
+    for(int i=0;i<4;++i){EQ(g_screen_in[0].x[i],expected.x[i]);EQ(g_screen_in[0].y[i],expected.y[i]);}
     saturn::core::g_state=saturn::core::RuntimeState{};
 }
 static void offscreen_scale_is_configurable_and_validated() {

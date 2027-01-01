@@ -1999,6 +1999,8 @@ int main() {
     half.rgb555=0x03E0u;
     assert(sat_scene3d_faces_begin(&scene,&vp,&eye,&forward,SAT_FX16_ONE,320u,224u)==SAT_OK);
     assert(sat_scene3d_faces_submit_projected_material(&scene,&cached_quad,2*SAT_FX16_ONE,&half,0u)==SAT_ERR_INVALID_ARG);
+    sat_scene3d_material_t half_ok=half;
+    half_ok.rgb555=0x83E0u;half_ok.sprite_flags=0u;
     /* A view reaches as far outside itself as the whole screen does, within
      * the VDP1's range from its own middle. */
     assert(sat_scene3d_faces_flush(&scene)==SAT_OK);
@@ -2007,6 +2009,21 @@ int main() {
     assert(sat_scene3d_faces_set_view(&scene,320u,168u,640u,224u)==SAT_OK);
     assert(scene.center_x==320u && scene.center_y==168u);
     assert(scene.reach_x==703u && scene.reach_y==2u*narrow);
+    {
+        /* w = 1: y = -1 is the lower edge of the view, 56 dots below its
+         * middle, whatever the height of the screen. */
+        sat_mat4_t straight={};
+        straight.m[0]=straight.m[5]=straight.m[10]=straight.m[15]=SAT_FX16_ONE;
+        scene.view_proj=straight;
+        const sat_fx16_t one=SAT_FX16_ONE;
+        const sat_quad3_t edge={{{-one,one,0},{one,one,0},{one,-one,0},{-one,-one,0}}};
+        const uint16_t calls=project_calls,at=scene.count;
+        assert(sat_scene3d_faces_submit_quad(&scene,&edge,&half_ok,0u)==SAT_OK);
+        assert(project_calls==calls && scene.count==at+1u);
+        int16_t corner[8];
+        std::memcpy(corner,effected_hot[at].xy,sizeof(corner));
+        assert(corner[0]==-320 && corner[1]==-56 && corner[4]==320 && corner[5]==56);
+    }
     assert(sat_scene3d_faces_flush(&scene)==SAT_OK);
     /* Side by side at 640 the right view has too little range left. */
     assert(sat_scene3d_faces_begin(&scene,&vp,&eye,&forward,SAT_FX16_ONE,320u,224u)==SAT_OK);
