@@ -11,7 +11,7 @@
  * tables of codes, and takes the one that fits its light.
  *
  * Each side's fighter is a file of its own (P1.BIN, P2.BIN: fighter_data.h),
- * loaded into Low Work RAM once; prepare.py chooses who they are. */
+ * loaded into the RAM cartridge once; prepare.py chooses who they are. */
 #include <saturn/saturn.h>
 #include <saturn/model3d.h>
 #include <saturn/scene3d_faces.h>
@@ -19,6 +19,7 @@
 #include <saturn/cd_mount.h>
 #include <saturn/cdda.h>
 #include <saturn/loader.h>
+#include <saturn/ram_cart.h>
 #include "fight_hud.h"
 
 #include "../common/example_util.h"
@@ -70,9 +71,7 @@ typedef struct {
     int who;                    /* which of `cast`: the port */
 } fighter_t;
 
-/* The two files, whole, and where their parts are. */
-static uint8_t store[2][((P1_BYTES > P2_BYTES ? P1_BYTES : P2_BYTES) + 2047u) & ~2047u]
-    __attribute__((section(".wram_l"), aligned(4)));
+/* Where the parts of the two files are. */
 static fighter_data_t cast[2];
 /* What is read every frame, copied to High Work RAM: Low is several times
  * slower to read. The texels and the clips' 864 bytes a frame stay where they are. */
@@ -84,7 +83,10 @@ static struct {
     int8_t behind[MAX_VERTICES];
 } hot[2];
 
-static sat_vdp1_texture_t textures[2][MAX_FACES];
+/* One a face, and the two shut eyelids. */
+static sat_vdp1_texture_t textures[2][MAX_FACES + 2];
+/* The two eyeball faces' commands, open and shut. */
+static sat_scene3d_material_program_t eyes[2][2][2];
 /* One block, so the Master can drop its stale copy of what the Slave wrote. */
 static struct {
     sat_projected_vertex_t screen[2][MAX_VERTICES];         /* w is the view depth */
@@ -92,13 +94,14 @@ static struct {
     sat_scene3d_material_program_t programs[2][MAX_FACES];
 } posed;
 /* 704 x 448: CMDCOLR of each face's first table; LIGHTS tables in a row. */
-static uint16_t face_tables[2][MAX_FACES];
+static uint16_t face_tables[2][MAX_FACES + 2];
 /* The camera, and both fighters as it sees them. */
 static struct {
     sat_fx16_t cosine, sine;    /* right is (cos, -sin), forward (sin, cos) */
     int32_t distance;
     struct { int32_t x, z, dx, dz; } placed[2];
-} view = {-ONE, 0, NEAREST, {{0, 0, 0, 0}, {0, 0, 0, 0}}};
+    int shut[2];                /* the eyelids, this frame */
+} view = {-ONE, 0, NEAREST, {{0, 0, 0, 0}, {0, 0, 0, 0}}, {0, 0}};
 
 /* The library's painter: one queue for both fighters, so they can cross in
  * depth. Each face selects a brightness table in its compiled material. */
@@ -133,6 +136,13 @@ static void play(fighter_t* f, unsigned clip) {
 static int busy(const fighter_t* f) {
     return f->clip == CLIP_PUNCH || f->clip == CLIP_KICK || f->clip == CLIP_HIT ||
            f->clip == CLIP_STEP_IN || f->clip == CLIP_STEP_OUT;
+}
+
+/* The game has no blink timer: a fighter's eyes close where the motion being
+ * played says so, which here is the win pose. A field is a motion frame. */
+static int eyes_shut(const fighter_t* f) {
+    const fighter_header_t* h = cast[f->who].header;
+    return f->clip == CLIP_WIN && f->tick >= h->shut_from && f->tick < h->shut_to;
 }
 
 /* The face changes as the fall starts, as in the game. */
@@ -222,11 +232,17 @@ static void simulate(fighter_t* f, match_t* match, unsigned hz,
                      uint16_t pressed0, uint16_t pressed1) {
     if (match->result_fields) {
         if (--match->result_fields) {
-            /* The loser falls and stays down; the winner finishes the move. */
+            /* The loser falls and stays down; the winner finishes the move,
+             * then takes the win pose and holds its end. */
+            const int winner = match->life[0] == match->life[1] ? -1 : match->life[1] > match->life[0];
             for (int i = 0; i < 2; ++i) {
                 fighter_t* me = &f[i];
-                if (me->tick + 1u < clip_ticks(me)) ++me->tick;
-                else if (!knocked_out(me)) { me->clip = CLIP_IDLE; me->tick = 0; }
+                const int ending = me->tick + 1u >= clip_ticks(me);
+                if (i == winner && me->clip != CLIP_WIN && (!busy(me) || ending)) {
+                    me->clip = CLIP_WIN;
+                    me->tick = 0;
+                } else if (!ending) ++me->tick;
+                else if (!knocked_out(me) && me->clip != CLIP_WIN) { me->clip = CLIP_IDLE; me->tick = 0; }
             }
             return;
         }
@@ -277,7 +293,7 @@ static void simulate(fighter_t* f, match_t* match, unsigned hz,
     if (!match->fields_left || !match->life[0] || !match->life[1]) {
         if (match->life[0] != match->life[1])
             ++match->wins[match->life[0] < match->life[1]];
-        match->result_fields = 2 * hz;
+        match->result_fields = 5 * hz;        /* long enough for the whole win pose */
         for (int i = 0; i < 2; ++i)
             if (!match->life[i]) { f[i].clip = CLIP_KNOCKOUT; f[i].tick = 0; }
     }
@@ -348,11 +364,20 @@ static void transform(const fighter_t* f, int side) {
         posed.screen[side][i].w = z + METRES(who->behind[i]) / 10;
     }
     const uint16_t* shade = posed.shade[side];
+    const unsigned eye = who->header->eye_face;
+    posed.programs[side][eye] = eyes[side][view.shut[side]][0];
+    posed.programs[side][eye + 1u] = eyes[side][view.shut[side]][1];
     /* Four corners of 0 to 10 steps down pick one of the LIGHTS tables. */
     const uint16_t* k = who->indices + first_face * 4u;
     for (unsigned f = first_face; f < face_end; ++f, k += 4)
         posed.programs[side][f].command[3] = (uint16_t)(
             face_tables[side][f] + ((shade[k[0]] + shade[k[1]] + shade[k[2]] + shade[k[3]] + 4) >> 3) * 4);
+    /* A shut lid has its own colours: the eyeball's were set just above. */
+    for (unsigned i = 0; i < 2u && !out && view.shut[side]; ++i) {
+        const uint16_t* corner = who->indices + (eye + i) * 4u;
+        posed.programs[side][eye + i].command[3] = (uint16_t)(face_tables[side][who->header->faces + i] +
+            ((shade[corner[0]] + shade[corner[1]] + shade[corner[2]] + shade[corner[3]] + 4) >> 3) * 4);
+    }
 }
 
 /* Range task: each CPU poses one fighter. */
@@ -384,7 +409,7 @@ static void upload_fighter(int side) {
             }
         }
     }
-    for (unsigned f = 0; f < faces; ++f) {
+    for (unsigned f = 0; f < faces + 2u; ++f) {
         const fighter_texture_t* t = &who->textures[f];
         face_tables[side][f] = (uint16_t)(first + t->lut * LIGHTS * 4u);
         sat_example_must(sat_tex_upload_lut4_pixels(&textures[side][f], who->file + t->texels,
@@ -452,6 +477,16 @@ static void setup_fighters(void) {
             in->projected_offsets = out == CLOSE_UP ? head_offsets[side] : corner_offsets[side] + first * 4u;
             in->double_sided_faces = who->two_sided + first;
         }
+        /* The eyeballs' commands as compiled above, and with the shut lids. */
+        static sat_scene3d_material_t lids[2][2];
+        static sat_scene3d_material_programs_t shut[2];
+        const unsigned eye = who->header->eye_face, faces = who->header->faces;
+        for (unsigned i = 0; i < 2u; ++i) {
+            eyes[side][0][i] = posed.programs[side][eye + i];
+            lids[side][i] = materials[side][eye + i];
+            lids[side][i].texture = &textures[side][faces + i];
+        }
+        sat_example_must(sat_scene3d_material_programs_init(&shut[side], lids[side], 2, eyes[side][1], 2));
     }
     sat_example_must(sat_scene3d_faces_init(&queue, cold_faces, keys, order, FACES));
     sat_example_must(sat_scene3d_faces_use_projected_storage(&queue, queued, FACES));
@@ -816,11 +851,17 @@ static void move_up(const void* field, void* to, uint32_t bytes) {
     *from = out;
 }
 
-/* Both fighters load into Work RAM at boot. */
+/* Both files stay whole in the RAM cartridge, which the demo requires: every
+ * motion frame is there, and what is read for each vertex and face is copied to
+ * High Work RAM. Without a cartridge this stops on "NOT CONNECTED". */
 static void load_fighters(void) {
     static sat_cd_device_t device;
-    static const sat_load_item_t files[2] = {{"P1.BIN", P1_BYTES, 0, 0, store[0]},
-                                             {"P2.BIN", P2_BYTES, 0, 0, store[1]}};
+    sat_example_must(sat_ram_cart_init());
+    uint8_t* store[2] = {sat_ram_cart_alloc((P1_BYTES + 2047u) & ~2047u, 4u),
+                         sat_ram_cart_alloc((P2_BYTES + 2047u) & ~2047u, 4u)};
+    sat_example_must(store[0] && store[1] ? SAT_OK : SAT_ERR_CAPACITY);
+    const sat_load_item_t files[2] = {{"P1.BIN", P1_BYTES, 0, 0, store[0]},
+                                      {"P2.BIN", P2_BYTES, 0, 0, store[1]}};
     sat_example_must(sat_cd_mount_default(&cd_block, 0, 0, &device, 0u, &volume));
     sat_example_must(sat_load_files(&volume, files, 2, 0, 0, 0));
     for (int side = 0; side < 2; ++side) {
@@ -892,6 +933,7 @@ int main(void) {
             pressed0 = pressed1 = 0;            /* a press acts once */
         }
         move_camera(fighters, elapsed);
+        for (int side = 0; side < 2; ++side) view.shut[side] = eyes_shut(&fighters[side]);
 
         sat_example_must(sat_parallel_cache_sync_range(&view, sizeof view));
         sat_example_must(sat_parallel_for(0, 2, 1, transform_range, fighters,

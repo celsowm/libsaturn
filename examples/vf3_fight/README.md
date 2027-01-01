@@ -60,7 +60,7 @@ Guarding blocks both. The bar turns red at 20 life or below.
 
 The round ends on a knockout or after 30 seconds. The fighter with more life
 at the end earns a gold marker. A draw awards neither fighter a marker.
-The next round starts after two seconds. The first fighter to earn three
+The result stays up for two seconds and the next round starts after five. The first fighter to earn three
 markers wins the match, then both scores reset.
 
 On a knockout the loser falls with the game's own clip, and the face changes
@@ -122,14 +122,28 @@ colour fixes. The first fighter named plays on port 1.
 
 Regenerate both fighter files with `prepare.py --fighter-only` when upgrading
 from the two-resolution build, and run `extract_fighter` again when upgrading
-from a build without the knockout. The `VF3I` header stores one texture per
-face and one set of vertex positions and depth offsets per fighter. Faces and
-vertices are ordered so that the standing fighter, the knocked-out one and the
-knocked-out head are each one run of them (see `fighter_data.h`).
+from a build without the knockout or the win pose. The `VF3K` header stores one
+texture per face, two more for the shut eyelids, and one set of vertex positions
+and depth offsets per fighter. Faces and vertices are ordered so that the
+standing fighter, the knocked-out one and the knocked-out head are each one run
+of them (see `fighter_data.h`).
+
+The winner of a round finishes the move and takes a win pose, which closes the
+eyes where the game's own events for that motion say (Akira's `0x8e2`, Wolf's
+`0x9fb`): the two eyeball faces are then drawn with the shut eyelids. The retail
+image has no blink timer, so nobody blinks while fighting. The game draws one of
+six win motions at random; the demo plays the one of the six that closes the
+eyes. The game's four eyelid stages are two here, open and shut, and from the
+fight camera the eyes are only a dot or two.
+
+Akira's head band is rebuilt as a ring round the head (`ring` in `head.py`),
+because reducing its triangles broke it open.
 
 Each fighter is one file on the disc (`P1.BIN`, `P2.BIN`, see
-`fighter_data.h`), loaded into Low Work RAM at boot; what is read every frame is
-copied to High Work RAM. So that both fit in VDP1 VRAM, faces of a like look
+`fighter_data.h`), loaded at boot into the RAM cartridge, which the demo
+requires (the 4 MiB one: `ss.cart extram4` in Mednafen); the motion frames are
+read from there and what is read for each vertex and face is copied to High Work
+RAM. So that both fit in VDP1 VRAM, faces of a like look
 share a 15-colour table: 256 tables a fighter.
 
 Wolf wears his hat and long hair, which the extractor places from the same
@@ -141,6 +155,13 @@ hat are dropped, and the hair is laid on the back like the head band's ends.
 The floor shadows are smaller in 704 x 448: with the hat, the larger ones kept
 the VDP1 from finishing its list in one field. Mednafen shows the missing
 sprites at the end of the list.
+
+A reduced face can point away from the eye where the surface it replaces did
+not, and culled there it leaves a hole. The converter draws every motion from
+eight sides, winds each face as it is mostly seen, and marks for drawing from
+both sides the faces that culling would still turn into holes. Akira's head band
+ends in four loose squares that the game animates; here they are joined into one
+ribbon and laid on the back.
 
 ## Music
 

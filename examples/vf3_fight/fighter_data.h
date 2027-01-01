@@ -5,8 +5,8 @@
 
 #include <stdint.h>
 
-#define FIGHTER_MAGIC 0x56463349u           /* "VF3I" */
-#define FIGHTER_CLIPS 9
+#define FIGHTER_MAGIC 0x5646334Bu           /* "VF3K" */
+#define FIGHTER_CLIPS 10
 
 typedef struct {
     uint16_t width, height;                 /* 4-bit codes, two to a byte */
@@ -25,6 +25,12 @@ typedef struct {
      * knocked-out head alone is from `head_first` to the end, and uses the
      * vertices from `head_vertex_first` to the end and no others. */
     uint32_t face_first, faces_standing, vertices_standing, head_first, head_vertex_first;
+    /* The eyeballs are the faces `eye_face` and the one after it. Two texture
+     * records past the last face hold the shut eyelids drawn in their place. */
+    uint32_t eye_face;
+    /* The motion frames of the win pose on which the eyes are shut, the second
+     * one excluded. */
+    uint32_t shut_from, shut_to;
 } fighter_header_t;
 
 typedef struct {

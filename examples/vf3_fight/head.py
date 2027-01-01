@@ -12,9 +12,10 @@ import prepare
 remesh = prepare.remesh
 
 SKIN, EARS, SOCKETS, BALLS, HAIR = 1001, 1002, 1005, 1014, 1009
+BAND = 1003                             # Akira's head band
 # Triangles kept of each piece; the ones not listed stay whole.
 MEDIUM = {1001: 300, 1003: 52, 1006: 50}
-COMPACT = {1001: 134, 1003: 20, 1004: 28, 1005: 8, 1006: 20, 1008: 8, HAIR: "outer"}
+COMPACT = {1001: 134, BAND: "ring", 1004: 28, 1005: 8, 1006: 20, 1008: 8, HAIR: "outer"}
 # Millimetres added to a piece's depth: the painter draws the eyes before the
 # lids, the nape before the collar, and the headband after the hair and
 # forehead it is tied over.
@@ -197,6 +198,32 @@ def eye(part, textures, dots):
     return quad, image
 
 
+def ring(triangles):
+    """A head band's outer face, rebuilt as a strip round the head: reduced to
+    a handful of triangles, the original broke at the sides and lost its back."""
+    points = np.unique(np.round(triangles.reshape(-1, 3), 5), axis=0)
+    middle = (points.max(0) + points.min(0)) / 2
+    out = points[:, :2] - middle[:2]
+    angle, radius = np.degrees(np.arctan2(out[:, 1], out[:, 0])) % 360, np.hypot(*out.T)
+    stations = []
+    for a in np.sort(angle):                # the original's own cuts, 20 degrees apart
+        if not stations or (a - stations[-1] >= 20 and stations[0] + 360 - a >= 10):
+            stations.append(a)
+    edge = []
+    for a in stations:
+        near = np.abs((angle - a + 180) % 360 - 180) < 10
+        t, r = np.radians(angle[near].mean()), radius[near].max()
+        x, y = middle[:2] + r * np.array([np.cos(t), np.sin(t)])
+        edge.append((np.array([x, y, points[near, 2].max()]), np.array([x, y, points[near, 2].min()])))
+    strip = []
+    for (top, low), (top_next, low_next) in zip(edge, edge[1:] + edge[:1]):
+        for tri in ((top, low, low_next), (top, low_next, top_next)):
+            n = np.cross(tri[1] - tri[0], tri[2] - tri[0])
+            outward = (np.mean(tri, axis=0) - middle)[:2]
+            strip.append(tri if n[:2] @ outward > 0 else (tri[0], tri[2], tri[1]))
+    return np.array(strip)
+
+
 def build(records, textures, budgets, dots, who=AKIRA):
     """Corners, normals, quads, pictures, two-sided marks and depth offsets;
     dots is how many of them a metre covers on screen."""
@@ -222,7 +249,9 @@ def build(records, textures, budgets, dots, who=AKIRA):
             continue
         triangles = part[:, :, 0:3]
         hair = key == who['hair']
-        if not hair and key in budgets and budgets[key] < len(part):
+        if budgets.get(key) == "ring":
+            triangles = ring(triangles)
+        elif not hair and key in budgets and budgets[key] < len(part):
             triangles = remesh.decimate(*remesh.weld(triangles), budgets[key],
                                         who['importance'](triangles) if key == SKIN else None)
         corner, index = np.unique(np.round(triangles.reshape(-1, 3), 5), axis=0, return_inverse=True)

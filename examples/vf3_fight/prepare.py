@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numba
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy.cluster.vq import kmeans2
 from scipy.spatial import cKDTree
 
@@ -351,8 +351,9 @@ PARTS = (("ends", ENDS, 32, "surface"), ("flaps", FLAPS, 16, "surface"),
 # The neckline: height, then the sideways span of the chest it leaves bare. The
 # skin goes on under the vest, where the painter's order lets one cross the other.
 NECKLINE = ((1.09, 0.050, 0.060), (1.12, 0.040, 0.092), (1.16, 0.026, 0.122), (1.20, 0.022, 0.150), (1.23, -0.02, 0.19))
-CLIP_NAMES = ("IDLE", "WALK", "STEP_IN", "STEP_OUT", "GUARD", "PUNCH", "KICK", "HIT", "KNOCKOUT")
+CLIP_NAMES = ("IDLE", "WALK", "STEP_IN", "STEP_OUT", "GUARD", "PUNCH", "KICK", "HIT", "WIN", "KNOCKOUT")
 KNOCKOUT_FACE = 2000                   # mesh keys from here: the face a knockout shows
+SHUT_FACE = 3000                       # and from here: the face with its eyes shut
 
 
 def read_clips(path):
@@ -400,6 +401,35 @@ def pectorals(points):
     light = np.exp(-((edge - 0.030) / 0.018) ** 2)
     shade = np.maximum(0.26 * under, 0.18 * between)
     return 1 + 0.05 * light[:, None] - shade[:, None] * (0.8, 1.0, 1.1)
+
+
+def ribbon(records, ends):
+    """Makes one ribbon of the head band's end.
+
+    It comes as four separate squares with gaps between them, which the game
+    animates and this demo lays still on the back. Their short edges, in order
+    down the band, are joined into a strip.
+    """
+    mine = np.isin(records[:, 0, 9].astype(int), ends)
+    corners = records[mine].reshape(-1, 12)
+    middle = corners[:, :3].mean(0)
+    axis = np.linalg.svd(corners[:, :3] - middle)[2][0]
+    axis *= -np.sign(axis[2]) or 1                     # head bone space: z up, so downwards
+    across = np.cross(axis, (0, 1, 0))
+    edges = []
+    for mesh in ends:
+        own = corners[corners[:, 9].astype(int) == mesh]
+        own = own[np.unique(np.round(own[:, :3], 4), axis=0, return_index=True)[1]]
+        own = own[np.argsort((own[:, :3] - middle) @ axis)]
+        for pair in (own[:2], own[2:]):
+            edges.append(pair[np.argsort(pair[:, :3] @ across)])
+    edges.sort(key=lambda edge: (edge[:, :3].mean(0) - middle) @ axis)
+    strip = []
+    for upper, lower in zip(edges, edges[1:]):
+        for triangle in ((upper[0], upper[1], lower[1]), (upper[0], lower[1], lower[0])):
+            strip.append(np.array(triangle))
+            strip[-1][:, 9] = upper[0, 9]
+    return np.concatenate([records[~mine], np.array(strip, records.dtype)])
 
 
 def drape(world, bone, meshes, world_front_to_back, ends, loose):
@@ -648,6 +678,67 @@ def turn_outwards(local, bone, clips, flip):
     return np.where(clear, seen[:, 1] > seen[:, 0], flip), least > np.maximum(0.1 * total, 6)
 
 
+def opens_holes(points, bone, quads, two_sided, clips, least=200):
+    """Winds reduced faces as they are seen, and finds those that culling would
+    turn into holes.
+
+    A reduced face can point away from the eye where the surface it replaces
+    did not. Every clip is drawn from eight sides. A face mostly seen from its
+    back is wound the other way round; one still found, after that, on dots that
+    culling leaves empty is to be drawn from both sides. `points` are in bone
+    space. Returns the quads and a mask of the latter.
+    """
+    size, scale = (300, 420), 200
+    views = []                                         # per view: screen corners, painter's order
+    corners = np.array([four for _, four in quads])
+    for clip in clips:
+        for frame in range(0, len(clip), max(1, len(clip) // 6)):
+            matrix = clip[frame][bone]
+            world = np.einsum("vij,vi->vj", matrix[:, :3, :3], points) + matrix[:, 3, :3]
+            world[:, [0, 2]] -= clip[frame][0][3, [0, 2]]
+            for yaw in np.arange(8) * math.pi / 4:
+                right = np.array([-math.cos(yaw), 0, math.sin(yaw)])      # as the game projects: x right, looking +z
+                toward = np.array([math.sin(yaw), 0, math.cos(yaw)])
+                xy = np.stack([size[0] / 2 + world @ right * scale,
+                               size[1] - 30 - world[:, 1] * scale], 1)
+                views.append((xy, np.argsort((world @ toward)[corners].mean(1), kind="stable")))
+
+    def faces_away(xy, four):
+        q = xy[four]
+        return ((q[:, 2, 0] - q[:, 0, 0]) * (q[:, 3, 1] - q[:, 1, 1]) -
+                (q[:, 3, 0] - q[:, 1, 0]) * (q[:, 2, 1] - q[:, 0, 1])) <= 0
+
+    def draw(xy, order, faces):
+        image = Image.new("I", size)
+        pen = ImageDraw.Draw(image)
+        for f in order:
+            if faces[f]:
+                pen.polygon([tuple(v) for v in xy[corners[f]]], fill=int(f) + 1)
+        return np.asarray(image)
+
+    dots = np.zeros((2, len(quads)), int)              # seen from the front, from the back
+    every = np.ones(len(quads), bool)
+    for xy, order in views:
+        seen = draw(xy, order, every)
+        count = np.bincount(seen[seen > 0] - 1, minlength=len(quads))
+        away = faces_away(xy, corners)
+        dots[0] += np.where(away, 0, count)
+        dots[1] += np.where(away, count, 0)
+    turned = (dots[1] > 3 * dots[0]) & ~np.array(two_sided, bool)
+    quads = [(t, ([four[0], four[3], four[2], four[1]] if four[2] != four[3]
+                  else [four[0], four[2], four[1], four[1]]) if back else four)
+             for (t, four), back in zip(quads, turned)]
+    corners = np.array([four for _, four in quads])
+    lost = np.zeros(len(quads), int)
+    for xy, order in views:
+        whole = draw(xy, order, every)
+        culled = draw(xy, order, np.array(two_sided, bool) | ~faces_away(xy, corners))
+        behind = whole[(culled == 0) & (whole > 0)]
+        lost += np.bincount(behind - 1, minlength=len(quads))
+    print("wound the other way", turned.sum())
+    return quads, lost >= least
+
+
 def head_tile(image, skin_tone):
     """A head texture's colours and the dots that are solid."""
     red, green, blue = np.moveaxis(image[..., :3], 2, 0)
@@ -708,11 +799,13 @@ def build_fighter(folder, who):
     import head                                         # it imports this file
 
     records = np.fromfile(folder / "tris.bin", np.float32).reshape(-1, 3, 12).astype(float)
-    knocked = records[records[:, 0, 9] >= KNOCKOUT_FACE]
+    others = records[records[:, 0, 9] >= KNOCKOUT_FACE]
     records = records[records[:, 0, 9] < KNOCKOUT_FACE]
-    inward = (np.cross(knocked[:, 1, :3] - knocked[:, 0, :3], knocked[:, 2, :3] - knocked[:, 0, :3])
-              * knocked[:, :, 3:6].sum(1)).sum(1) < 0
-    knocked[inward] = knocked[inward][:, [0, 2, 1]]
+    inward = (np.cross(others[:, 1, :3] - others[:, 0, :3], others[:, 2, :3] - others[:, 0, :3])
+              * others[:, :, 3:6].sum(1)).sum(1) < 0
+    others[inward] = others[inward][:, [0, 2, 1]]
+    knocked = others[others[:, 0, 9] < SHUT_FACE]
+    closed = others[others[:, 0, 9] >= SHUT_FACE]
     # Preview extracts can omit the loose pieces that need a pose capture.
     keys = records[:, 0, 9].astype(int)
     parts = [part for part in who["parts"]
@@ -724,6 +817,8 @@ def build_fighter(folder, who):
                    hat=who["hat"] if np.isin(keys, who["hat"]).any() else ())
     front = records[records[:, 0, 9].astype(int) == who["lining"]]
     records = records[~np.isin(records[:, 0, 9].astype(int), who["linings"])]
+    if who["band"] == BAND_ENDS:
+        records = ribbon(records, BAND_ENDS)
     clips = read_clips(folder / "anim.bin")
     bind = clips[0][0]
     bone = records[:, :, 11].astype(int)
@@ -803,7 +898,8 @@ def build_fighter(folder, who):
             if shape == "brim":                        # seen from above and below
                 sheets.extend([True] * (2 * budget) + [False] * (len(new) - 2 * budget))
             else:
-                sheets.extend(both[piece] if shape == "whole" else [False] * len(new))
+                # The belt's and the head band's ends are ribbons.
+                sheets.extend(both[piece] if shape == "whole" else [name == "ends"] * len(new))
             group.extend([paint] * len(new))
             hatted.extend([name in ("hat", "belt")] * len(new))
             plain.extend([name in ("hat", "hair")] * len(new))
@@ -834,6 +930,9 @@ def build_fighter(folder, who):
     quads = pair_quads(index, vertices, group)
     sheets = [set(index[t]) for t in np.nonzero(sheets)[0]]
     two_sided = [int(any(sheet <= set(four) for sheet in sheets)) for _, four in quads]
+    quads, holes = opens_holes(bound, rows, quads, two_sided, clips[:-1])
+    two_sided = [int(t or h) for t, h in zip(two_sided, holes)]
+    print("two-sided against holes", sum(holes), "of", len(quads))
     trees = {}
     tiles = []
     for first, four in quads:
@@ -869,7 +968,7 @@ def build_fighter(folder, who):
     # The mouth's inside is thinner than its polygons are worth.
     budgets = dict(face["budgets"])
     budgets.update({key: 24 for key in who["knockout"].values() if key >= KNOCKOUT_FACE})
-    resting = [-50 if tuple(np.round(p, 4)) in draped else 0 for p in vertices]
+    resting = [-100 if tuple(np.round(p, 4)) in draped else 0 for p in vertices]
     for v in np.unique(index[np.array(hatted)]):
         resting[v] = -12                               # the hat and belt paint over what they sit on
     depth = resting
@@ -908,8 +1007,23 @@ def build_fighter(folder, who):
             group_of_quad.append(which)
             is_head.append(True)
         print("head quads", shown.sum())
+        if which == HIDDEN:
+            # head.build puts the eyeballs' two quads last. While the fighter
+            # blinks they show what the shut face has there instead.
+            eyes = len(quads) - 2
+            # The shut face is several meshes: each is sampled from its own texture.
+            area = np.linalg.norm(np.cross(closed[:, 1, :3] - closed[:, 0, :3],
+                                           closed[:, 2, :3] - closed[:, 0, :3]), axis=1)
+            parts = [head.samples(closed[own], textures, max(1, int(120000 * area[own].sum() / area.sum())),
+                                  (closed[own][0, 0, 9],) if face["glare"] else ())
+                     for own in (closed[:, 0, 8] == texture for texture in np.unique(closed[:, 0, 8]))]
+            p, n, colour = (np.concatenate(column) for column in zip(*parts))
+            tree = cKDTree(np.hstack([p, n * 0.01]))
+            lids = [head_tile(head.picture(tree, colour, vertices[quads[f][1]], HEAD_DOTS, True),
+                              who["head_tone"]) for f in (eyes, eyes + 1)]
 
     faces, count = len(quads), len(vertices)
+    tiles += lids                                       # two textures with no face of their own
     by_face = np.argsort(group_of_quad, kind="stable")
     by_vertex = np.argsort(group_of_vertex, kind="stable")
     moved = np.argsort(by_vertex)                       # old vertex number -> new
@@ -917,14 +1031,17 @@ def build_fighter(folder, who):
     luts, packed, owners = share_luts(tiles)
     frames = [clip[0::2] for clip in clips]
     textures = [(t[1].shape[1], t[1].shape[0], k, data) for t, data, k in zip(tiles, packed, owners)]
+    assert by_face.tolist().index(eyes + 1) == by_face.tolist().index(eyes) + 1
     return dict(
         faces=faces, vertices=count,
         face_first=group_of_quad.count(HIDDEN), faces_standing=faces - group_of_quad.count(SHOWN),
         head_first=group_of_quad.count(HIDDEN) + group_of_quad.count(BODY),
         head_vertex_first=group_of_vertex.count(HIDDEN) + group_of_vertex.count(BODY),
         vertices_standing=count - group_of_vertex.count(SHOWN),
-        head=np.array(is_head)[by_face],
-        textures=[textures[f] for f in by_face],
+        eye_face=by_face.tolist().index(eyes),
+        shut=struct.unpack("<2i", (folder / "lids.bin").read_bytes()),
+        head=np.array(is_head + [True] * len(lids))[np.concatenate([by_face, [faces, faces + 1]])],
+        textures=[textures[f] for f in by_face] + textures[faces:],
         luts=luts,
         indices=moved[np.array([four for _, four in quads])[by_face]].ravel(),
         two_sided=np.array(two_sided)[by_face],
@@ -953,7 +1070,7 @@ def blob(fighter):
     for clip in fighter["clips"]:
         put(clip, ">i4")
 
-    header_bytes = 35 * 4
+    header_bytes = 40 * 4
     records = header_bytes                              # one per face
     at = records + 12 * len(fighter["textures"])
     offsets = []
@@ -966,12 +1083,13 @@ def blob(fighter):
         table.append(struct.pack(">4HI", width, height, lut, 0, at))
         texels.append(data + bytes(-len(data) % 4))
         at += len(texels[-1])
-    header = [0x56463349, fighter["vertices"], fighter["faces"], len(fighter["luts"]) // 16]
+    header = [0x5646334B, fighter["vertices"], fighter["faces"], len(fighter["luts"]) // 16]
     header += [len(clip) for clip in fighter["clips"]]
     header += [records] + offsets
-    header += [fighter[k] for k in ("face_first", "faces_standing", "vertices_standing", "head_first", "head_vertex_first")]
+    header += [fighter[k] for k in ("face_first", "faces_standing", "vertices_standing", "head_first", "head_vertex_first", "eye_face")]
+    header += fighter["shut"]
     assert len(header) * 4 == header_bytes
-    return struct.pack(">35I", *header) + b"".join(table + sections + texels)
+    return struct.pack(">40I", *header) + b"".join(table + sections + texels)
 
 
 def write_fighters(sides):

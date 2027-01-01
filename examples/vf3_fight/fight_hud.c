@@ -156,15 +156,16 @@ void draw_hud(const match_t* match, unsigned refresh_hz) {
     label(".", 159, 19, 5, 11, clock_lut);
     label(fraction, 164, 19, 6, 11, clock_lut);
 
-    if (match->result_fields) {
+    /* Two of the five seconds: then the win pose has the screen. */
+    if (match->result_fields > 3u * refresh_hz) {
         const int winner = match->life[0] < match->life[1];
         const int final = match->wins[winner] == MATCH_WINS;
         const char* result = match->life[0] == match->life[1] ? "DRAW"
                            : final ? "MATCH"
                            : match->fields_left ? "K.O." : "TIME";
-        sprite(&plate, 101, 96, 118, 31, normal);
-        label(result, final ? 139 : 143, 99, 8, 12, clock_lut);
+        sprite(&plate, 101, 44, 118, 31, normal);
+        label(result, final ? 139 : 143, 47, 8, 12, clock_lut);
         if (match->life[0] != match->life[1])
-            label(winner ? "WOLF WINS" : "AKIRA WINS", winner ? 123 : 119, 111, 8, 12, normal);
+            label(winner ? "WOLF WINS" : "AKIRA WINS", winner ? 123 : 119, 59, 8, 12, normal);
     }
 }
