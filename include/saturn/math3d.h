@@ -67,23 +67,37 @@ sat_detail_fx16_div_small(sat_fx16_t a, sat_fx16_t b) {
         if (a == INT32_MIN && b == -1) return 0;
         /* Divide the integer part first. Its remainder has magnitude
          * below |b|, so scaling it by 65536 always fits DIVU's quotient. */
-        *(volatile uint32_t*)SAT_DETAIL_DIVU_DIVISOR = (uint32_t)b;
         *(volatile uint32_t*)SAT_DETAIL_DIVU_WORD = (uint32_t)a;
         const uint32_t integer = *(volatile uint32_t*)SAT_DETAIL_DIVU_WORD;
         const int32_t remainder = (int32_t)*(volatile uint32_t*)SAT_DETAIL_DIVU_HIGH;
-        return (sat_fx16_t)((integer << 16) + (uint32_t)sat_detail_divu_q16(remainder, b));
+        return (sat_fx16_t)((integer << 16) + (uint32_t)sat_detail_divu_scaled(remainder));
     }
-    return sat_detail_divu_q16(a, b);
+    return sat_detail_divu_scaled(a);
 }
 #endif
 
 /* Truncate toward zero, wrapping to 32 bits. A zero divisor returns zero. */
 static inline sat_fx16_t sat_fx16_div(sat_fx16_t a, sat_fx16_t b) {
 #if defined(__sh__)
+    /* Cancel the Q16 scale for a known integer divisor. GCC emits short
+     * shift or multiply sequences for small divisors. For larger ones
+     * DVDNT avoids both the 64-bit setup and a possible libgcc shift. */
+    if (__builtin_constant_p(b) && (uint32_t)b % SAT_FX16_ONE == 0) {
+        const int32_t divisor = b / SAT_FX16_ONE;
+        if (!divisor) return 0;
+        if (divisor == -1) return (sat_fx16_t)(0u - (uint32_t)a);
+        if (__builtin_constant_p(a) || (divisor >= -3 && divisor <= 3))
+            return a / divisor;
+        *(volatile uint32_t*)SAT_DETAIL_DIVU_DIVISOR = (uint32_t)divisor;
+        *(volatile uint32_t*)SAT_DETAIL_DIVU_WORD = (uint32_t)a;
+        return (sat_fx16_t)*(volatile uint32_t*)SAT_DETAIL_DIVU_WORD;
+    }
+    /* Writing DVSR alone does not start a division. Both paths reuse it. */
+    *(volatile uint32_t*)SAT_DETAIL_DIVU_DIVISOR = (uint32_t)b;
     /* Divisors outside [-ONE, ONE] guarantee a signed 32-bit quotient.
      * For smaller divisors, compare the magnitudes before starting DIVU. */
     if (__builtin_expect((uint32_t)b + 65536u > 131072u, 1))
-        return sat_detail_divu_q16(a, b);
+        return sat_detail_divu_scaled(a);
     return sat_detail_fx16_div_small(a, b);
 #else
     return b ? (sat_fx16_t)(((int64_t)a * SAT_FX16_ONE) / b) : 0;

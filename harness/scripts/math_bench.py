@@ -33,7 +33,7 @@ def reference(a, b, root, wide, v, w, angle, left, right):
     )
 
 
-def decode(data):
+def decode(data, comparison="libyaul"):
     done, count, repeats, trials, libraries, frequency = struct.unpack_from(">6I", data)
     if done != 1:
         raise ValueError("Benchmark did not finish. Increase --frames.")
@@ -53,7 +53,8 @@ def decode(data):
     expected = [reference(a[0], b[0], root[0], wide[0], v, w, angle[0], left, right)
                 for a, b, root, wide, v, w, angle, left, right in inputs]
     report = {"inputs": count, "repeats": repeats, "trials": trials, "frt_hz": frequency}
-    for index, name in enumerate(("libsaturn", "libyaul")[:libraries]):
+    names = ("libsaturn", comparison)[:libraries]
+    for index, name in enumerate(names):
         actual = [(*scalars, sine + cosine, matrix)
                   for *scalars, sine, cosine, matrix in columns((1, 1, 1, 1, 1, 1, 3, 1, 1, 12))]
         results = {}
@@ -66,7 +67,7 @@ def decode(data):
                 errors.extend(abs(x - y) for x, y in zip(observed[op], target[op]))
             maximum = max(errors)
             if (key in ("mul", "div", "dot", "sqrt") or
-                    (key == "sqrt_wide" and name == "libsaturn")) and maximum:
+                    (key == "sqrt_wide" and name != "libyaul")) and maximum:
                 raise ValueError(f"{name} {key} disagrees with the integer reference")
             results[key] = {
                 "ticks": samples, "median_ticks": statistics.median(samples),
@@ -75,7 +76,7 @@ def decode(data):
                 "rms_error_lsb": round(math.sqrt(statistics.mean(x * x for x in errors)), 4),
             }
         report[name] = results
-    report["length_260"] = {name: next(words) / ONE for name in ("libsaturn", "libyaul")[:libraries]}
+    report["length_260"] = {name: next(words) / ONE for name in names}
     if next(words, None) is not None:
         raise ValueError("Unexpected trailing data")
     return report
@@ -83,8 +84,15 @@ def decode(data):
 
 def run(args):
     env = os.environ.copy()
+    if args.divisor is not None:
+        env["MATH_BENCH_DIVISOR"] = str(args.divisor)
     if args.yaul_source:
         env["YAUL_SOURCE"] = str(args.yaul_source.resolve())
+    if args.jo_source:
+        env["JO_SOURCE"] = str(args.jo_source.resolve())
+    if args.jo_mat4:
+        env["JO_MAT4"] = "1"
+    comparison = "joengine" if env.get("JO_SOURCE") else "libyaul"
     if env.get("LIBSATURN_TOOLCHAIN_ROOT"):
         env["PATH"] = str(Path(env["LIBSATURN_TOOLCHAIN_ROOT"]) / "bin") + os.pathsep + env["PATH"]
     subprocess.run(["./build-example.sh", "math_bench"], cwd=ROOT, env=env, check=True)
@@ -97,24 +105,37 @@ def run(args):
         subprocess.run(["./harness/run-harness.sh", "math_bench", "--frames", str(args.frames),
                         "--out", str(Path(tmp) / "ymir.json"), "--", "--dump-mem",
                         f"0x{address}:{int(size, 16)}:{dump}"], cwd=ROOT, env=env, check=True)
-        report = decode(dump.read_bytes())
-    if env.get("YAUL_SOURCE") and "libyaul" not in report:
-        raise ValueError("Requested Yaul comparison was not built")
+        report = decode(dump.read_bytes(), comparison)
+    if "MATH_BENCH_DIVISOR" in env:
+        report["constant_divisor"] = int(env["MATH_BENCH_DIVISOR"])
+    if (env.get("YAUL_SOURCE") or env.get("JO_SOURCE")) and comparison not in report:
+        raise ValueError(f"Requested {comparison} comparison was not built")
+    if "joengine" in report:
+        report["matrix_shape"] = {"libsaturn": "4x4" if env.get("JO_MAT4") == "1" else "3x4",
+                                  "joengine": "4x4"}
     return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--yaul-source", type=Path, help="libyaul repository root")
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--yaul-source", type=Path, help="libyaul repository root")
+    sources.add_argument("--jo-source", type=Path, help="Jo Engine repository root")
+    parser.add_argument("--jo-mat4", action="store_true", help="use 4x4 matrices for both libraries")
+    parser.add_argument("--divisor", type=int, help="use a nonzero compile-time integer divisor")
     parser.add_argument("--frames", type=int, default=180)
     parser.add_argument("--out", type=Path, help="write results as JSON")
     args = parser.parse_args()
+    if args.divisor is not None and (not args.divisor or not -32768 <= args.divisor <= 32767):
+        parser.error("--divisor must be a nonzero signed 16-bit integer")
+    if args.jo_mat4 and not args.jo_source:
+        parser.error("--jo-mat4 requires --jo-source")
     report = run(args)
     if args.out:
         args.out.write_text(json.dumps(report, indent=2) + "\n")
     print(f"{report['inputs'] * report['repeats']} calls per trial, {report['trials']} trials")
     print(f"Length of (260, 0, 0) = {report['length_260']}")
-    for name in ("libsaturn", "libyaul"):
+    for name in ("libsaturn", "libyaul", "joengine"):
         if name in report:
             print(f"\n{name:12} Median ticks    Max LSB    RMS LSB")
             for key, row in report[name].items():

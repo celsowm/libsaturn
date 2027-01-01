@@ -120,7 +120,7 @@ constexpr uint32_t isqrt32(uint32_t x, uint32_t bit = 1u << 30) {
 
 /* The high half of floor(sqrt(x)) is floor(sqrt(x >> 32)). Complete
  * the low half with 32x32 -> 64 products (DMULU.L on the SH-2). */
-inline uint32_t isqrt64(uint64_t x) {
+inline __attribute__((cold, noinline)) uint32_t isqrt64(uint64_t x) {
     const uint32_t high = static_cast<uint32_t>(x >> 32);
     if (high == 0) return isqrt32(static_cast<uint32_t>(x));
 
@@ -132,48 +132,67 @@ inline uint32_t isqrt64(uint64_t x) {
     return root;
 }
 
-/* Midpoint estimates for the leading eight bits, in Q12. Generate the
- * 512-byte table at compile time using only integer arithmetic. */
+/* Interpolate the root of a 32-bit unsigned mantissa in [2^30, 2^32).
+ * Each word packs a rounded endpoint in the high half and the increment
+ * to the next endpoint in the low half. The result has eight extra bits. */
 struct RootSeeds {
-    uint16_t values[256]{};
+    uint32_t values[192]{};
+
+    static constexpr uint32_t endpoint(uint32_t i) {
+        if (i == 256) return 65536;
+        const uint32_t x = i << 24;
+        const uint32_t floor = isqrt32(x);
+        return floor + (x > floor * (floor + 1));
+    }
 
     constexpr RootSeeds() {
-        for (uint32_t i = 0; i < 256; ++i) {
-            const uint32_t midpoint = (2 * i + 1) << 23;
-            const uint32_t floor = isqrt32(midpoint);
-            values[i] = static_cast<uint16_t>(floor + (midpoint > floor * (floor + 1)));
+        for (uint32_t i = 64; i < 256; ++i) {
+            const uint32_t start = endpoint(i);
+            values[i - 64] = (start << 16) | (endpoint(i + 1) - start);
         }
     }
 };
 inline constexpr RootSeeds kRootSeeds{};
 
-/* For callers that can use DIVU. The upper bound leaves room for both
- * signed quotients, even when the midpoint estimate rounds down. */
+/* Normalize in pairs of bits. Track the inverse shift as a multiplier
+ * so the SH-2 can rescale with DMULU.L instead of a variable shift. */
+inline uint32_t root_seed(uint32_t& mantissa, uint32_t& scale) {
+    if (mantissa < (1u << 16)) { mantissa <<= 16; scale >>= 8; }
+    if (mantissa < (1u << 24)) { mantissa <<= 8; scale >>= 4; }
+    if (mantissa < (1u << 28)) { mantissa <<= 4; scale >>= 2; }
+    if (mantissa < (1u << 30)) { mantissa <<= 2; scale >>= 1; }
+
+    const uint32_t pair = kRootSeeds.values[(mantissa >> 24) - 64];
+    const uint32_t fraction = (mantissa >> 16) & 255u;
+    return ((pair >> 16) << 8) + (pair & 65535u) * fraction;
+}
+
+/* Integer Newton gives floor((seed + n / seed) / 2), an upper bound
+ * on floor(sqrt(n)). Check the candidate against the full radicand. */
+inline uint32_t root_step(uint64_t n, uint32_t seed) {
+    return (seed + div_s64_s32(static_cast<int64_t>(n), seed)) >> 1;
+}
+
 inline uint32_t isqrt64_divu(uint64_t n) {
     uint32_t leading = static_cast<uint32_t>(n >> 32);
     if (leading >= 0x30000000u) return isqrt64(n);
 
-    const bool small = leading < 64;
-    if (small) leading = static_cast<uint32_t>(n >> 16);
-    if (leading < 64) return isqrt64(n);
-
-    // Drop pairs of bits until the table index lies in [64, 255].
-    // Each pair doubles the root. The smaller window needs a net shift of -4.
-    unsigned shift = small ? 0 : 4;
-    if (leading >= (1u << 22)) { leading >>= 16; shift += 8; }
-    if (leading >= (1u << 16)) { leading >>= 10; shift += 5; }
-    if (leading >= (1u << 12)) { leading >>= 6; shift += 3; }
-    if (leading >= (1u << 10)) { leading >>= 4; shift += 2; }
-    if (leading >= (1u << 8))  { leading >>= 2; shift += 1; }
-    uint32_t root = static_cast<uint32_t>(kRootSeeds.values[leading]) << shift;
-    if (small) root >>= 4;
-
-    for (int step = 0; step < 2; ++step)
-        root = (root + div_s64_s32(static_cast<int64_t>(n), static_cast<int32_t>(root))) >> 1;
-
-    // Integer Newton steps can land on either side of the exact floor.
-    while (static_cast<uint64_t>(root) * root > n) --root;
-    while (static_cast<uint64_t>(root + 1) * (root + 1) <= n) ++root;
+    // The seed is scaled by 256. Restore the dropped bits under the
+    // square root and cancel that factor in the same product.
+    uint32_t scale = 1u << 24;
+    if (leading < 64) {
+        leading = static_cast<uint32_t>(n >> 16);
+        if (leading < 64) return isqrt64(n);
+        scale = 1u << 16;
+    }
+    const uint32_t estimate = root_seed(leading, scale);
+    const uint32_t seed = (static_cast<uint64_t>(estimate) * scale) >> 16;
+    uint32_t root = root_step(n, seed);
+    if (static_cast<uint64_t>(root) * root > n) {
+        --root;
+        // The largest vectors can need more than one correction.
+        while (static_cast<uint64_t>(root) * root > n) --root;
+    }
     return root;
 }
 
@@ -204,8 +223,17 @@ inline sat_fx16_t fx_sqrt(sat_fx16_t v) {
     if (v <= 0) {
         return 0;
     }
-    return static_cast<sat_fx16_t>(
-        isqrt64_divu(static_cast<uint64_t>(static_cast<uint32_t>(v)) << 16u));
+    uint32_t mantissa = static_cast<uint32_t>(v);
+    uint32_t scale = 1u << 16;
+    const uint32_t seed = root_seed(mantissa, scale);
+    const uint64_t n = static_cast<uint64_t>(mantissa) << 16;
+    // In this window the interpolation error is at most 2.5 units
+    // before scaling by 256 (1 for curvature, 1 for the discarded
+    // fraction, 0.5 for rounding). Newton's error is at most
+    // 640^2 / (2 * seed) < 1, so one decrement suffices.
+    const uint32_t root = root_step(n, seed);
+    const uint32_t corrected = root - (static_cast<uint64_t>(root) * root > n);
+    return (static_cast<uint64_t>(corrected) * scale) >> 16;
 }
 
 /* ------------------------------------------------------------------ */

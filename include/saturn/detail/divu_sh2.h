@@ -5,10 +5,9 @@
  * dividend in registers and read the quotient from the start register. */
 #define SAT_DETAIL_SH2_CODE(...) #__VA_ARGS__
 
-static inline int32_t sat_detail_divu_q16(int32_t a, int32_t b) {
+static inline int32_t sat_detail_divu_scaled(int32_t a) {
     uint32_t high;
     __asm__ volatile(SAT_DETAIL_SH2_CODE(
-        mov.l %[b],@%[base];
         swap.w %[a],%[high];
         exts.w %[high],%[high];
         mov.l %[high],@(16,%[base]);
@@ -16,7 +15,7 @@ static inline int32_t sat_detail_divu_q16(int32_t a, int32_t b) {
         mov.l %[a],@(20,%[base]);
         mov.l @(20,%[base]),%[a]
     ) : [a] "+&r"(a), [high] "=&r"(high)
-      : [b] "r"(b), [base] "r"(SAT_DETAIL_DIVU_DIVISOR)
+      : [base] "r"(SAT_DETAIL_DIVU_DIVISOR)
       : "memory");
     return a;
 }

@@ -10,8 +10,15 @@
 
 enum { COUNT = 256, REPEATS = 8, TRIALS = 7 };
 enum { MUL, DIV, SQRT, SQRT_WIDE, DOT, LENGTH, NORMALIZE, SINCOS, AFFINE, OPERATIONS };
-enum { SATURN, YAUL };
-#ifdef MATH_BENCH_YAUL
+enum { SATURN, OTHER };
+#ifdef MATH_BENCH_DIVISOR
+#define DIVISOR(i) SAT_FX16(MATH_BENCH_DIVISOR)
+#else
+#define DIVISOR(i) in->b[i]
+#endif
+
+#if defined(MATH_BENCH_YAUL) || defined(MATH_BENCH_JO)
+#define MATH_BENCH_COMPARE
 enum { LIBRARIES = 2 };
 #else
 enum { LIBRARIES = 1 };
@@ -77,18 +84,26 @@ static sat_affine3_t matrix(uint16_t angle, sat_vec3_t p) {
 _Static_assert(sizeof(input_t) == 35 * sizeof(int32_t) * COUNT, "input layout");
 _Static_assert(sizeof(output_t) == 23 * sizeof(int32_t) * COUNT, "output layout");
 
+#ifdef MATH_BENCH_JO_MAT4
+static sat_mat4_t sat_left[COUNT], sat_right[COUNT], sat_composed[COUNT];
+#endif
+
 static void measure_saturn(int trial) {
     const input_t* in = &g_math_bench.inputs;
     output_t* out = &g_math_bench.outputs[SATURN];
     MEASURE(SATURN, MUL, out->mul[i] = sat_fx16_mul(in->a[i], in->b[i]));
-    MEASURE(SATURN, DIV, out->div[i] = sat_fx16_div(in->a[i], in->b[i]));
+    MEASURE(SATURN, DIV, out->div[i] = sat_fx16_div(in->a[i], DIVISOR(i)));
     MEASURE(SATURN, SQRT, out->root[i] = sat_fx16_sqrt(in->root[i]));
     MEASURE(SATURN, SQRT_WIDE, out->wide[i] = sat_fx16_sqrt(in->wide[i]));
     MEASURE(SATURN, DOT, out->dot[i] = sat_vec3_dot(&in->v[i], &in->w[i]));
     MEASURE(SATURN, LENGTH, out->length[i] = sat_vec3_length(&in->v[i]));
     MEASURE(SATURN, NORMALIZE, sat_vec3_normalize(&out->normalized[i], &in->v[i]));
     MEASURE(SATURN, SINCOS, sat_sincos16(in->angle[i], &out->sine[i], &out->cosine[i]));
+#ifdef MATH_BENCH_JO_MAT4
+    MEASURE(SATURN, AFFINE, sat_mat4_multiply(&sat_composed[i], &sat_left[i], &sat_right[i]));
+#else
     MEASURE(SATURN, AFFINE, sat_affine3_multiply(&out->affine[i], &in->left[i], &in->right[i]));
+#endif
 }
 
 #ifdef MATH_BENCH_YAUL
@@ -109,22 +124,31 @@ static fix16_mat43_t matrix_to_yaul(const sat_affine3_t* m) {
     return result;
 }
 
-static void measure_yaul(int trial) {
-    const input_t* in = &g_math_bench.inputs;
-    output_t* out = &g_math_bench.outputs[YAUL];
-    MEASURE(YAUL, MUL, out->mul[i] = fix16_mul(in->a[i], in->b[i]));
-    MEASURE(YAUL, DIV, out->div[i] = fix16_div(in->a[i], in->b[i]));
-    MEASURE(YAUL, SQRT, out->root[i] = fix16_sqrt(in->root[i]));
-    MEASURE(YAUL, SQRT_WIDE, out->wide[i] = fix16_sqrt(in->wide[i]));
-    MEASURE(YAUL, DOT, out->dot[i] = fix16_vec3_dot(&vectors[i], &other[i]));
-    MEASURE(YAUL, LENGTH, out->length[i] = fix16_vec3_length(&vectors[i]));
-    MEASURE(YAUL, NORMALIZE, fix16_vec3_normalized(&vectors[i], &normalized[i]));
-    MEASURE(YAUL, SINCOS, fix16_sincos((angle_t)in->angle[i], &out->sine[i], &out->cosine[i]));
-    MEASURE(YAUL, AFFINE, fix16_mat43_mul(&left[i], &right[i], &composed[i]));
+static void prepare_other(unsigned i, const input_t* in) {
+    vectors[i] = vector_to_yaul(in->v[i]);
+    other[i] = vector_to_yaul(in->w[i]);
+    left[i] = matrix_to_yaul(&in->left[i]);
+    right[i] = matrix_to_yaul(&in->right[i]);
 }
 
-static void export_yaul(void) {
-    output_t* out = &g_math_bench.outputs[YAUL];
+static void measure_other(int trial) {
+    const input_t* in = &g_math_bench.inputs;
+    output_t* out = &g_math_bench.outputs[OTHER];
+    MEASURE(OTHER, MUL, out->mul[i] = fix16_mul(in->a[i], in->b[i]));
+    MEASURE(OTHER, DIV, out->div[i] = fix16_div(in->a[i], DIVISOR(i)));
+    MEASURE(OTHER, SQRT, out->root[i] = fix16_sqrt(in->root[i]));
+    MEASURE(OTHER, SQRT_WIDE, out->wide[i] = fix16_sqrt(in->wide[i]));
+    MEASURE(OTHER, DOT, out->dot[i] = fix16_vec3_dot(&vectors[i], &other[i]));
+    MEASURE(OTHER, LENGTH, out->length[i] = fix16_vec3_length(&vectors[i]));
+    MEASURE(OTHER, NORMALIZE, fix16_vec3_normalized(&vectors[i], &normalized[i]));
+    MEASURE(OTHER, SINCOS, fix16_sincos((angle_t)in->angle[i], &out->sine[i], &out->cosine[i]));
+    MEASURE(OTHER, AFFINE, fix16_mat43_mul(&left[i], &right[i], &composed[i]));
+}
+
+static void export_other(sat_vec3_t large) {
+    const fix16_vec3_t yaul_large = vector_to_yaul(large);
+    g_math_bench.length_260[OTHER] = fix16_vec3_length(&yaul_large);
+    output_t* out = &g_math_bench.outputs[OTHER];
     for (unsigned i = 0; i < COUNT; ++i) {
         const fix16_vec3_t n = normalized[i];
         out->normalized[i] = (sat_vec3_t){n.x, n.y, n.z};
@@ -141,6 +165,8 @@ static void export_yaul(void) {
         }
     }
 }
+#elif defined(MATH_BENCH_JO)
+#include "jo_bench.h"
 #endif
 
 int main(void) {
@@ -154,6 +180,9 @@ int main(void) {
     for (unsigned i = 0; i < COUNT; ++i) {
         in->a[i] = (int32_t)(random_word() >> 9) - SAT_FX16(64);
         in->b[i] = (int32_t)(random_word() >> 10) + SAT_FX16_ONE;
+#ifdef MATH_BENCH_DIVISOR
+        in->b[i] = DIVISOR(i);
+#endif
         in->wide[i] = (int32_t)(random_word() >> 1);
         in->root[i] = in->wide[i] >> 1;
         in->v[i] = vector();
@@ -161,29 +190,33 @@ int main(void) {
         in->angle[i] = random_word() >> 16;
         in->left[i] = matrix(in->angle[i], in->v[i]);
         in->right[i] = matrix(random_word() >> 16, in->w[i]);
-#ifdef MATH_BENCH_YAUL
-        vectors[i] = vector_to_yaul(in->v[i]);
-        other[i] = vector_to_yaul(in->w[i]);
-        left[i] = matrix_to_yaul(&in->left[i]);
-        right[i] = matrix_to_yaul(&in->right[i]);
+#ifdef MATH_BENCH_JO_MAT4
+        sat_affine3_to_mat4(&sat_left[i], &in->left[i]);
+        sat_affine3_to_mat4(&sat_right[i], &in->right[i]);
+#endif
+#ifdef MATH_BENCH_COMPARE
+        prepare_other(i, in);
 #endif
     }
     /* Discard a warm-up pass and alternate the measurement order. */
     for (int trial = -1; trial < TRIALS; ++trial) {
-#ifdef MATH_BENCH_YAUL
-        if (trial % 2 != 0) measure_yaul(trial);
+#ifdef MATH_BENCH_COMPARE
+        if (trial % 2 != 0) measure_other(trial);
 #endif
         measure_saturn(trial);
-#ifdef MATH_BENCH_YAUL
-        if (trial % 2 == 0) measure_yaul(trial);
+#ifdef MATH_BENCH_COMPARE
+        if (trial % 2 == 0) measure_other(trial);
 #endif
     }
     const sat_vec3_t large = {SAT_FX16(260), 0, 0};
+#ifdef MATH_BENCH_JO_MAT4
+    for (unsigned i = 0; i < COUNT; ++i)
+        for (unsigned j = 0; j < 12; ++j)
+            g_math_bench.outputs[SATURN].affine[i].m[j] = sat_composed[i].m[j];
+#endif
     g_math_bench.length_260[SATURN] = sat_vec3_length(&large);
-#ifdef MATH_BENCH_YAUL
-    export_yaul();
-    const fix16_vec3_t yaul_large = vector_to_yaul(large);
-    g_math_bench.length_260[YAUL] = fix16_vec3_length(&yaul_large);
+#ifdef MATH_BENCH_COMPARE
+    export_other(large);
 #endif
     __asm__ volatile("" ::: "memory");
     g_math_bench.done = 1;
