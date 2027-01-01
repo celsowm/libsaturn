@@ -3,29 +3,29 @@
 Akira (port 1) and Wolf over the VF3 Lion stage, animated with the game's own
 motion clips.
 
-- It starts at 704x448 interlaced; X switches to 320x224 and back, to compare.
+- The fight runs at 704x448 interlaced.
 - Each vertex hangs from one of the 18 bones of the retail pose solver. The
   extractor loads all 13 skin meshes that bridge the joints.
-- Akira is 941 textured VDP1 quads and Wolf 838 (triangles are paired into
-  real quads). At 320x224 they have per-vertex Gouraud lighting. The hi-res
-  framebuffer holds only 8-bit palette codes and has no Gouraud, so at 704x448
-  both fighters share 250 colours and each face picks one of six brightness
-  tables: the light is flat per face. Each SH-2 poses one fighter
-  and writes its shading tables; the faces go through the library's
-  `scene3d_faces` queue as compiled materials. Both modes hold 30 fps on Ymir;
-  704x448 runs at 29 to 30 fps on Mednafen. Not measured on hardware.
+- The fighters use textured VDP1 quads. The 8-bit framebuffer uses a shared palette of 250 fighter
+  colours. Each SH-2 poses one fighter and selects one of six brightness
+  tables per face. The faces go through the library's `scene3d_faces` queue
+  as compiled materials. Earlier measurements showed 30 fps on Ymir and
+  29 to 30 fps on Mednafen. Hardware testing is pending.
 - Interlace shows two fields per picture, so fast limbs show combed edges in
-  a still capture. The stage pictures keep their 320x224 detail.
-- The head is 202 quads built by `head.py` from the original polygons: the eyes,
+  a still capture. The stage maps use their own coordinate scale.
+- `head.py` builds the heads from the original polygons. The eyes,
   nose and mouth resist the reduction, each eyeball becomes one quad, and the
-  hair sheets are drawn once, two-sided, without the inner crown. `fighter_behind` offsets a corner's
-  depth for the painter only, so the headband stays over the hair and the eyes,
-  two dots tall here, are not covered by the lids. [`vf3_head`](../vf3_head) shows it up close.
+  hair sheets are drawn once, two-sided, without the inner crown. The painter
+  uses a depth offset to keep the headband over the hair and the eyes visible.
+  [`vf3_head`](../vf3_head) shows the head up close.
 - The belt tails, the back flap of the jacket and the headband tails are the
   original pieces, placed from the two captures the extractor reads. They are
   rigid on their bone: there is no cloth simulation. The headband tails are
   laid on the back so they do not hang through the torso. The front flap is
   left out.
+- The HUD uses VDP1 sprites for the life bars, clock, names and round markers.
+  The 4-bit patterns use lookup tables of sprite palette codes, including
+  green and gold at 252 and 253.
 - In 704x448 the VDP1 has one field to draw the whole list. Over that, the end
   of the list is lost: the HUD disappears and near limbs break up. Mednafen
   models this and Ymir does not, so check new geometry in Mednafen. The fighter
@@ -36,21 +36,32 @@ motion clips.
   survive a tile of a few texels.
 - The original head meshes are left out of the body: drawn as well, they show
   through the head as noise.
-- The arena is drawn by the VDP2, so it costs the CPU nothing per dot. RBG0
-  shows two planes in perspective: rotation parameter set A is the floor and
-  set B the ceiling, and the flag of each line's coefficient picks one, B from
-  the horizon up. Each is baked as one quarter and mirrored by flipped names;
-  the ceiling repeats two panes of the skylight along its length.
-- The ceiling uses the stage's own skylight and coffers, but hangs 4.45 m above
-  the floor instead of 12 to 19 m, where this camera would never see it.
-- NBG0 holds a 2048-dot turn of the hall, ray cast from the stage's own
-  triangles, scrolled with the camera and enlarged as it nears the edge.
+- RBG0 draws the platform in perspective below the horizon. Flipped names
+  mirror one quarter of the floor across both axes.
+- NBG0 shows the hall, including the columns, arches, upper gallery and
+  vault, in a 2048-dot panorama. NBG1 draws the platform posts and chains.
+  Both layers share one bank of 4096 characters.
+- The rail moves with the platform as the camera turns. Its projected ends
+  determine the horizontal scale, and vertical cell scroll aligns its base
+  with the floor. Each visible rail uses a single scale, so the posts can
+  stretch at grazing angles.
+- The camera is 1.20 m above the platform and stays at least 4.15 m from
+  the midpoint between the fighters.
 - The camera keeps the fighters side by side: it orbits when one sidesteps,
   closes in as they meet and backs off as they part.
-- The platform's low steps are painted, not raised, and the hall is a picture
-  without parallax between its near and far parts.
+- The platform's low steps are painted, not raised.
 - Movement, hit detection and the CPU opponent are simple stand-ins, not the
   VF3 rules.
+
+## Match rules
+
+Each fighter starts with 100 life. A punch takes 10 and a kick takes 15.
+Guarding blocks both. The bar turns red at 20 life or below.
+
+The round ends on a knockout or after 30 seconds. The fighter with more life
+at the end earns a gold marker. A draw awards neither fighter a marker.
+The next round starts after two seconds. The first fighter to earn three
+markers wins the match, then both scores reset.
 
 ## Controls
 
@@ -59,23 +70,27 @@ motion clips.
 | Left / Right | Walk |
 | Up / Down | Sidestep |
 | A / B / C | Punch / kick / guard |
-| X | 704x448 / 320x224 |
 
 Any button on a pad in port 2 takes the second fighter from the CPU.
 
 ## Data
 
 `generated/` is built from data you own and is never committed. First build the
-extractor against the vf3 decompilation's host libraries (MSYS2 UCRT64 shell,
-SDL3 installed; `D` is the decomp directory with its `build/` done):
+extractor against the vf3 decompilation's host libraries (SDL3 installed; `D` is
+the decomp directory):
 
 ```
-gcc -O2 -I$D/src -I$D/src/native -I$D/src/media \
-    examples/vf3_fight/host/extract_fighter.c -o extract_fighter.exe \
-    -Wl,--start-group $D/build/libvf3nativeview.a $D/build/libvf3nativegame.a \
-    $D/build/libvf3nativedisplay.a $D/build/libvf3core.a $D/build/libvf3assetpack.a \
-    -Wl,--end-group $(pkg-config --static --libs sdl3) -ld3d11 -ld3dcompiler -ldxguid -lm
+cmake -S $D -B $D/build -DCMAKE_BUILD_TYPE=Release
+cmake --build $D/build --target vf3nativeview vf3nativegame vf3assetpack
+cc -O2 -I$D/src -I$D/src/native -I$D/src/media $(pkg-config --cflags sdl3) \
+    examples/vf3_fight/host/extract_fighter.c -o extract_fighter \
+    $D/build/libvf3nativeview.a $D/build/libvf3nativegame.a \
+    $D/build/libvf3assetpack.a $(pkg-config --libs sdl3) -lm
 ```
+
+With GNU ld, put the three libraries between `-Wl,--start-group` and
+`-Wl,--end-group`. On Windows (MSYS2 UCRT64) also add
+`-ld3d11 -ld3dcompiler -ldxguid`.
 
 The decomp's libraries must be as new as its headers: a stale one links, but
 writes every motion frame with the same pose.
@@ -99,6 +114,10 @@ The converter has its own table, `FIGHTERS` in `prepare.py` (and a head table
 in `head.py`): triangle budgets per body part, head keys and budgets, and
 colour fixes. The first fighter named plays on port 1.
 
+Regenerate both fighter files with `prepare.py --fighter-only` when upgrading
+from the two-resolution build. The new `VF3H` header stores one texture per
+face and one set of vertex positions and depth offsets per fighter.
+
 Each fighter is one file on the disc (`P1.BIN`, `P2.BIN`, see
 `fighter_data.h`), loaded into Low Work RAM at boot; what is read every frame is
 copied to High Work RAM. So that both fit in VDP1 VRAM, faces of a like look
@@ -111,8 +130,8 @@ triangles, the original brim tore and left a cap. The head faces under the
 hat are dropped, and the hair is laid on the back like the head band's ends.
 
 The floor shadows are smaller in 704 x 448: with the hat, the larger ones kept
-the VDP1 from finishing its list in one field (only Mednafen shows it, as a
-footer cut short).
+the VDP1 from finishing its list in one field. Mednafen shows the missing
+sprites at the end of the list.
 
 ## Music
 
@@ -124,19 +143,18 @@ python examples/vf3_fight/prepare_music.py <decomp dir>
 ./build-example.ps1 vf3_fight
 ```
 
-The decomp directory holds `src/` and `extract/gamedata/BGM_LEON.BIN`; the
-script needs a host `gcc`. It renders the intro and three passes of the loop
-(152 s) with the decomp's player; the CD block repeats that track, so the intro
-comes back once per repeat, after a seek. The player's DSP reverb is not
-rendered, and the decomp has validated the player only on its opening track.
+The decomp picks the track as the game does: by the stage, from the tables in
+`1ST_READ.BIN`. Lion's stage plays `BGM_ITO3.BIN`, not `BGM_LEON.BIN`. The
+script needs a host `gcc` and the decomp's `tools/vf3music.c`. It renders the
+intro and three passes of the loop (197 s); the CD block repeats that track, so
+the intro comes back once per repeat, after a seek. The player's DSP reverb is
+not rendered, and the decomp has validated the player only on its opening track.
 
 Why CD audio rather than sequenced playback on the SCSP (what the SM64 DS port
-does): the theme's 36 samples are about 686 KiB as PCM8, more than the 512 KiB
-of Sound RAM, so they would have to be cut down in quality. CD audio costs the
+does): the samples would have to fit the 512 KiB of Sound RAM. CD audio costs the
 SH-2s nothing during the fight. The price: the drive cannot read data while the
 music plays, which matters if fighters or stages are ever loaded mid-fight.
 
-Checked: the sound recorded from Ymir and from Mednafen matches the rendered
-file, and it keeps playing across X (the resolution switch). Not tested on a
-Saturn.
+The sound recorded from Ymir and Mednafen matched the rendered file in the
+earlier mixed-mode build. Hardware testing is pending.
 

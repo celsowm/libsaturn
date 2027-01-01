@@ -28,16 +28,12 @@ import convert as C  # noqa: E402  (the stage reader)
 
 # Camera, shared with main.c: screen dots, metres. FOCAL dots per radian make
 # the panorama exactly 2048 dots round.
-FOCAL, EYE, HORIZON = 2048 / math.tau, 0.85, 120
+FOCAL, EYE, HORIZON = 2048 / math.tau, 1.20, 110
 FLOOR_Y = 2.88                    # the platform; its low steps become paint
 FLOOR_X, FLOOR_Z = 12.0, 8.0      # the floor picture is one quarter, mirrored
 FLOOR_SIZE = 512
 PANORAMA, PANORAMA_ROWS = 2048, 168
-HIDDEN_ROWS = 32                  # of the hall, nearly always behind the ceiling
-CEILING_SCALE = 32                # dots a metre
-# Two skylight panes that repeat, then the end of the skylight (metres of the stage's own vault).
-CEILING_PIECES = ((3.54, 6.22), (7.56, 10.56))
-BACK = 1.7                        # the camera's usual distance softens the walls' size
+BACK = 1.7                        # soften the size of the distant hall
 
 
 def stage_triangles(source):
@@ -98,40 +94,6 @@ def floor_picture(triangles):
     return image.reshape(FLOOR_SIZE, 2, FLOOR_SIZE, 2, 3).mean((1, 3)), (height > -1e8)[::2, ::2]
 
 
-def ceiling_picture(triangles, z0, z1):
-    """Half the vault's width and one stretch of its length, looking up; the
-    lowest surface shows. 384 x 96 dots."""
-    fine = 2
-    across, down = 384 * fine, 96 * fine
-    height, image = np.full((down, across), 1e9), np.zeros((down, across, 3))
-    for _, texture, corners in triangles:
-        p = np.array([c[0] for c in corners])
-        if sum(c[1][1] for c in corners) >= -.6 or p[:, 1].min() < 9:
-            continue
-        X, Y = p[:, 0] * CEILING_SCALE * fine, (p[:, 2] - z0) / (z1 - z0) * down
-        area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0])
-        x0, x1 = max(0, int(X.min())), min(across, int(X.max()) + 2)
-        y0, y1 = max(0, int(Y.min())), min(down, int(Y.max()) + 2)
-        if x0 >= x1 or y0 >= y1 or abs(area) < 1e-9:
-            continue
-        gx, gy = np.meshgrid(np.arange(x0, x1) + .5, np.arange(y0, y1) + .5)
-        w0 = ((X[1] - gx) * (Y[2] - gy) - (X[2] - gx) * (Y[1] - gy)) / area
-        w1 = ((X[2] - gx) * (Y[0] - gy) - (X[0] - gx) * (Y[2] - gy)) / area
-        w = np.stack([w0, w1, 1 - w0 - w1], -1)
-        up = w @ p[:, 1]
-        inside = (w >= -1e-6).all(-1) & (up < height[y0:y1, x0:x1])
-        if not inside.any():
-            continue
-        uv = w[inside] @ np.array([c[2] for c in corners])
-        rows, columns = np.nonzero(inside)
-        height[rows + y0, columns + x0] = up[inside]
-        image[rows + y0, columns + x0] = texels(texture, uv[:, 0], uv[:, 1])[:, :3]
-    image = image.reshape(96, fine, 384, fine, 3).mean((1, 3))
-    # The coffers are nearly black in the shade of the original's high vault.
-    # The glass is held back, or it swallows the headbands and the frame counter.
-    return 205 * (image / 255) ** .72
-
-
 def characters(codes):
     """16x16 characters of a code picture, row by row."""
     h, w = codes.shape
@@ -166,22 +128,36 @@ def pack(chars):
     return cells[:, 0] << 12 | cells[:, 1] << 8 | cells[:, 2] << 4 | cells[:, 3]
 
 
+def rail_picture(triangles):
+    """Unroll the two rails at 30 dots per metre, viewed from inside the ring."""
+    rails = C.rails([t for t in triangles if C.is_rail(t[2])])
+    image = np.full((PANORAMA_ROWS, PANORAMA, 3), -1.0)
+    for side, start in ((-1, 0), (1, 1024)):
+        halves = []
+        for panel in rails:
+            if panel["sign"] != -side or panel["lo"][0] * side < 0:
+                continue
+            panel["density"] = 30
+            width, height, pixels = C.bake(panel, 1)
+            halves.append(np.array([c if c is not None else (-1, -1, -1) for c in pixels])
+                          .reshape(height, width, 3))
+        rail = np.hstack(halves)
+        if side > 0:
+            rail = rail[:, ::-1]
+        image[HORIZON - height:HORIZON, start:start + 2 * width] = rail
+    return image
+
+
 def panorama_picture(triangles):
-    """Everything round the platform, seen from its middle: one vertical plane
-    a column, each cutting the stage into segments."""
-    keep = []
-    for t in triangles:
-        p = np.array([c[0] for c in t[2]])
-        flat = p[:, 1].max() < 3.6 and p[:, 1].min() > 2.4
-        if flat and np.abs(p[:, 0]).max() < FLOOR_X and np.abs(p[:, 2]).max() < FLOOR_Z + .3:
-            continue
-        keep.append(t)
-    P = np.array([[c[0] for c in t[2]] for t in keep], float)
-    N = np.array([[c[1] for c in t[2]] for t in keep], float).sum(1)
-    UV = np.array([[c[2] for c in t[2]] for t in keep], float)
+    """Everything round the platform, seen from its middle, one vertical plane per column."""
+    triangles = [t for t in triangles if not C.is_rail(t[2])]
+    # Include the floor behind RBG0 so the hall reaches the platform at every zoom.
+    P = np.array([[c[0] for c in t[2]] for t in triangles], float)
+    N = np.array([[c[1] for c in t[2]] for t in triangles], float).sum(1)
+    UV = np.array([[c[2] for c in t[2]] for t in triangles], float)
     eye = FLOOR_Y + EYE
     front = ((np.array([0, eye, 0]) - P[:, 0]) * N).sum(1) > 0
-    keep, P, UV = [t for t, f in zip(keep, front) if f], P[front], UV[front]
+    keep, P, UV = [t for t, f in zip(triangles, front) if f], P[front], UV[front]
     across, down = PANORAMA * 2, PANORAMA_ROWS * 2
     image = np.zeros((down, across, 3))
     slope = -((np.arange(down) + .5) / 2 - HORIZON) / FOCAL          # rise per metre
@@ -255,30 +231,18 @@ def write_stage(triangles):
     floor_colours = cluster(shades * 8.0, counts ** 0.5, 15)
     codes = np.where(solid, cKDTree(floor_colours).query(floor)[1] + 1, 0)
 
-    # Floor and ceiling share the one bank RBG0 reads its characters from.
-    stretches = [ceiling_picture(triangles, *piece) for piece in CEILING_PIECES]
-    ceiling = np.vstack(stretches)
-    tiles = ceiling.reshape(12, 16, 24, 16, 3).transpose(0, 2, 1, 3, 4).reshape(-1, 256, 3)
-    glass = tiles.mean((1, 2)) > 95
-    ceiling_palettes = np.zeros((2, 15, 3))
-    ceiling_chars = np.zeros((len(tiles), 16, 16), int)
-    for k, own in enumerate((~glass, glass)):
-        dots = tiles[own].reshape(-1, 3)
-        ceiling_palettes[k] = cluster(dots, np.ones(len(dots)), 15)
-        ceiling_chars[own] = (cKDTree(ceiling_palettes[k]).query(tiles[own])[1] + 1).reshape(-1, 16, 16)
-    Image.fromarray(np.clip(ceiling, 0, 255).astype(np.uint8)).save(OUT / "ceiling.png")
-    codes = codes.astype(int)
-    floor_chars, floor_names = merge_characters(characters(codes), floor_colours, 1024 - 1 - len(tiles))
-    packed = pack(np.concatenate([np.zeros((1, 16, 16), int), floor_chars, ceiling_chars]))
-    first = 1 + len(floor_chars)
-    ceiling_names = [int(glass[i]) << 15 | first + i for i in range(len(tiles))]
+    floor_chars, floor_names = merge_characters(characters(codes), floor_colours, 1024 - 1)
+    packed = pack(np.concatenate([np.zeros((1, 16, 16), int), floor_chars]))
 
-    picture = panorama_picture(triangles)
-    # The wall goes on up with the cells of its first drawn row: seen from the
-    # carpets it shows a little above that.
-    picture[:HIDDEN_ROWS] = np.tile(picture[HIDDEN_ROWS:HIDDEN_ROWS + 8], (HIDDEN_ROWS // 8, 1, 1))
+    picture = np.stack((panorama_picture(triangles), rail_picture(triangles)))
     rows, columns = PANORAMA_ROWS // 8, PANORAMA // 8
-    cells = picture.reshape(rows, 8, columns, 8, 3).transpose(0, 2, 1, 3, 4).reshape(-1, 64, 3)
+    cells = picture.reshape(2, rows, 8, columns, 8, 3).transpose(0, 1, 3, 2, 4, 5).reshape(-1, 64, 3)
+    solid = cells[..., 0] >= 0
+    solid[:rows * columns] = True
+    cells = np.maximum(cells, 0)
+    # Skip empty cells in the transparent layer when choosing palettes.
+    visible = solid.any(1)
+    cells, solid = cells[visible], solid[visible]
     # 16 palettes of 15 colours: cells move to the palette that suits them best.
     look = np.concatenate([cells.mean(1), cells.std(1)], 1)
     middle = np.argsort(look[:, :3].sum(1))
@@ -287,7 +251,7 @@ def write_stage(triangles):
     palettes = np.zeros((16, 15, 3))
     for _ in range(8):
         for k in range(16):
-            own = cells[owner == k].reshape(-1, 3)
+            own = cells[(owner == k)[:, None] & solid]
             if len(own):
                 own = own[:: max(1, len(own) // 6000)].copy()
                 palettes[k] = cluster(own, np.ones(len(own)), 15, 6)
@@ -295,28 +259,55 @@ def write_stage(triangles):
                            for q in palettes])
         owner = errors.argmin(0)
     patterns, names = {bytes(32): 0}, []
-    preview = np.zeros_like(cells)
     for cell, k in zip(cells, owner):
         code = cKDTree(palettes[k]).query(cell)[1]
-        preview[len(names)] = palettes[k][code]
-        code = (code + 1).astype(np.uint8)
+        code = np.where(solid[len(names)], code + 1, 0).astype(np.uint8)
         data = (code[0::2] << 4 | code[1::2]).tobytes()
         names.append((k, patterns.setdefault(data, len(patterns))))
-    preview = preview.reshape(rows, columns, 8, 8, 3).transpose(0, 2, 1, 3, 4).reshape(picture.shape)
+    # NBG1 uses one-word names, so its 1024 patterns must come first.
+    # NBG0 can address all 4096 patterns in B0.
+    indices = np.array([n for _, n in names])
+    foreground = np.arange(len(indices)) >= rows * columns
+    detail = cells.std(1).sum(1)
+    detail[17 * columns:rows * columns] *= 0.25
+    priority = np.bincount(indices, weights=detail, minlength=len(patterns))
+    priority[0] = np.inf
+    near = np.unique(indices[foreground])
+    if len(near) >= 1024:
+        raise ValueError("NBG1 needs more than 1024 patterns")
+    priority[near] = np.inf
+    keep = np.argsort(-priority, kind="stable")[:4096]
+    tiles = np.frombuffer(b"".join(patterns), np.uint8).reshape(-1, 32)[keep]
+    codes_by_tile = np.stack((tiles >> 4, tiles & 15), axis=-1).reshape(-1, 64)
+    remap = np.full(len(patterns), -1, int)
+    remap[keep] = np.arange(len(keep))
+    mapped = remap[indices]
+    # Reuse similar opaque patterns for the remaining hall cells.
+    opaque = np.flatnonzero((codes_by_tile != 0).all(1))
+    for k, palette in enumerate(palettes):
+        missing = (owner == k) & (mapped < 0)
+        if not missing.any():
+            continue
+        samples = palette[codes_by_tile[opaque] - 1].reshape(-1, 192)
+        nearest = cKDTree(samples).query(cells[missing].reshape(-1, 192))[1]
+        mapped[missing] = opaque[nearest]
+    names = list(zip(owner, mapped))
+    full_names = [(0, 0)] * len(visible)
+    for i, name in zip(np.flatnonzero(visible), names):
+        full_names[i] = name
+    names = full_names
+    preview = np.array([np.vstack([[0, 0, 0], palettes[k]])[codes_by_tile[n]] for k, n in names])
+    preview = preview.reshape(2, rows, columns, 8, 8, 3).transpose(0, 1, 3, 2, 4, 5).reshape(-1, PANORAMA, 3)
     Image.fromarray(np.clip(preview, 0, 255).astype(np.uint8)).save(OUT / "panorama.png")
     top = np.vstack([[0, 0, 0], floor_colours])
     Image.fromarray(np.clip(top[codes], 0, 255).astype(np.uint8)).save(OUT / "floor.png")
 
-    chars = np.frombuffer(b"".join(patterns), ">u2")
+    chars = np.frombuffer(tiles.tobytes(), ">u2")
     out = ["/* Generated from the user's own stage data. */",
            "#define PANORAMA_ROWS %d\n#define PANORAMA_COLUMNS %d" % (rows, columns),
            "static const uint16_t floor_palette[16] = {\n%s};" % words([0] + [rgb555(c) for c in floor_colours]),
            "/* 16x16 characters, 32 to a row: a quarter of the floor. 0 is blank. */",
            "static const uint16_t floor_names[1024] = {\n%s};" % words((floor_names + 1).tolist()),
-           "/* 24 to a row: six rows that repeat, six for the end. Bit 15: the glass's palette. */",
-           "static const uint16_t ceiling_names[288] = {\n%s};" % words(ceiling_names),
-           "static const uint16_t ceiling_palette[32] = {\n%s};" % words(
-               [v for q in ceiling_palettes for v in [0] + [rgb555(c) for c in q]]),
            "static const uint16_t floor_dots[%d] = {\n%s};" % (len(packed), words(packed.tolist())),
            "static const uint16_t panorama_palette[256] = {\n%s};" % words(
                [v for q in palettes for v in [0] + [rgb555(c) for c in q]]),
@@ -325,7 +316,7 @@ def write_stage(triangles):
                "0x%X" % (k << 16 | n) for k, n in names)),
            "static const uint16_t panorama_dots[%d] = {\n%s};" % (len(chars), words(chars.tolist()))]
     (OUT / "stage.h").write_text("\n".join(out) + "\n", encoding="ascii")
-    print("stage: %d patterns, %d bytes" % (len(patterns), len(chars) * 2))
+    print("stage: %d patterns, %d bytes" % (len(keep), len(chars) * 2))
 
 
 def words(values, per_line=12):
@@ -340,17 +331,23 @@ def words(values, per_line=12):
 BAND_ENDS = (215, 216, 217, 218)
 # Wolf's: the three pieces of his long hair, and his hat (crown and band).
 WOLF_HAIR, WOLF_HAT = (213, 214, 215), (216, 217)
+# His belt's band and buckle, a thin ring that a reduction breaks up.
+WOLF_BELT = (110, 111)
 ENDS = (95, 96, 97) + BAND_ENDS
 FLAPS, LININGS = (116,), (114, 115, 117)
 LOOSE = ENDS + FLAPS
 
 # Triangle budgets by mesh key (see extract_fighter.c): below about 250 the two
 # fists lose their shape, while the body still matches the original at 720,
-# and head_mesh() rebuilds the head.
+# and head_mesh() rebuilds the head. The shins and the wraps under them have
+# their own: reduced with the rest, the legs turn into boxes and the wraps
+# into slivers.
+SHINS, ANKLES = (90, 94), (88, 89, 92, 93)
 PARTS = (("ends", ENDS, 32, "surface"), ("flaps", FLAPS, 16, "surface"),
          ("fist", (51, 52), 162, "surface"), ("fist", (53, 54), 88, "surface"),
          # The skin bridging the joints (the linked meshes) is kept whole.
-         ("skin", tuple(range(98, 114)), 0, "whole"), ("body", None, 464, "surface"))
+         ("skin", tuple(range(98, 114)), 0, "whole"), ("shin", SHINS, 170, "surface"),
+         ("ankle", ANKLES, 0, "whole"), ("body", None, 364, "surface"))
 # The neckline: height, then the sideways span of the chest it leaves bare. The
 # skin goes on under the vest, where the painter's order lets one cross the other.
 NECKLINE = ((1.09, 0.050, 0.060), (1.12, 0.040, 0.092), (1.16, 0.026, 0.122), (1.20, 0.022, 0.150), (1.23, -0.02, 0.19))
@@ -536,14 +533,15 @@ FIGHTERS = {
         # Both hands are the same three meshes. The linked skin (126-141) stays whole.
         parts=(("hat", WOLF_HAT, 8, "brim"), ("hair", WOLF_HAIR, 24, "surface"),
                ("fist", (56, 57, 58), 180, "surface"),
-               ("skin", tuple(range(126, 142)), 0, "whole"), ("body", None, 404, "surface")),
+               ("skin", tuple(range(126, 142)), 0, "whole"), ("belt", WOLF_BELT, 0, "whole"),
+               ("body", None, 390, "surface")),
         head="WOLF", head_tone=(0.96, 0.96, 0.96), recolour=wolf_colours, chest=None,
         loose=WOLF_HAT + WOLF_HAIR, linings=(), band=WOLF_HAIR, flap=None, lining=-1, hat=WOLF_HAT),
 }
 
 
 HEAD_BONE = 1
-HEAD_DOTS = 130                         # a metre of head on screen, camera close
+HEAD_DOTS = 260                         # a metre of head on screen, camera close
 TABLES = 256                            # colour tables a fighter may use
 HIRES_COLOURS, HIRES_FIRST = 250, 2     # codes 0 and 1: nothing, and the text; 254 is a shadow
 
@@ -705,6 +703,15 @@ def build_fighter(folder, who):
     import head                                         # it imports this file
 
     records = np.fromfile(folder / "tris.bin", np.float32).reshape(-1, 3, 12).astype(float)
+    # Preview extracts can omit the loose pieces that need a pose capture.
+    keys = records[:, 0, 9].astype(int)
+    parts = [part for part in who["parts"]
+             if part[0] not in ("ends", "hat", "hair") or np.isin(keys, part[1]).any()]
+    if len(parts) != len(who["parts"]):
+        print("Preview without", ", ".join(part[0] for part in who["parts"] if part not in parts))
+        who = dict(who, parts=parts,
+                   band=who["band"] if np.isin(keys, who["band"]).any() else (),
+                   hat=who["hat"] if np.isin(keys, who["hat"]).any() else ())
     front = records[records[:, 0, 9].astype(int) == who["lining"]]
     records = records[~np.isin(records[:, 0, 9].astype(int), who["linings"])]
     clips = read_clips(folder / "anim.bin")
@@ -755,7 +762,7 @@ def build_fighter(folder, who):
     # head_mesh() rebuilds the head, so its meshes (1001 and up) must not fall
     # into the "everything else" part: a second head would be drawn through it.
     triangles, group, sheets, taken, rows = [], [], [], meshes > 1000, []
-    hatted, plain = [], []                             # per triangle: the hat; hat or hair
+    hatted, plain = [], []                             # per triangle: hat or belt; hat or hair
     for name, keys, budget, shape in who["parts"]:
         own = ~taken if keys is None else np.isin(meshes, keys)
         taken |= own
@@ -787,7 +794,7 @@ def build_fighter(folder, who):
             else:
                 sheets.extend(both[piece] if shape == "whole" else [False] * len(new))
             group.extend([paint] * len(new))
-            hatted.extend([name == "hat"] * len(new))
+            hatted.extend([name in ("hat", "belt")] * len(new))
             plain.extend([name in ("hat", "hair")] * len(new))
         print(name, sum(len(n) for _, n in pieces))
     triangles = np.array(triangles)
@@ -850,7 +857,7 @@ def build_fighter(folder, who):
     first = len(vertices)
     resting = [-50 if tuple(np.round(p, 4)) in draped else 0 for p in vertices]
     for v in np.unique(index[np.array(hatted)]):
-        resting[v] = -12                               # the hat paints over what it sits on
+        resting[v] = -12                               # the hat and belt paint over what they sit on
     depth = resting + [0] * len(points)
     for four, push in zip(shell, behind):
         for k in four:
@@ -864,28 +871,20 @@ def build_fighter(folder, who):
             continue
         quads.append((0, [first + k for k in four]))
         tiles.append(head_tile(image, who["head_tone"]))
-    # The 704 x 448 mode shows twice the head: the same faces, finer textures.
-    fine_points, _, fine_shell, images, _, behind = head.build(skull, textures, face["budgets"], 2 * HEAD_DOTS, face)
-    assert fine_shell == shell
-    fine_depth = resting + [0] * (len(vertices) - first)
-    for four, push in zip(shell, behind):
-        for k in four:
-            fine_depth[first + k] = push
-    fine = [head_tile(image, who["head_tone"]) for image, seen in zip(images, shown) if seen]
     print("head", shown.sum())
 
     faces, count = len(quads), len(vertices)
     print("%d triangles in %d quads" % (len(triangles), faces))
-    luts, packed, owners = share_luts(tiles + fine)
+    luts, packed, owners = share_luts(tiles)
     frames = [clip[0::2] for clip in clips]
     return dict(
-        faces=faces, vertices=count, fine_faces=len(fine),
-        textures=[(t[1].shape[1], t[1].shape[0], k, data) for t, data, k in zip(tiles + fine, packed, owners)],
+        faces=faces, vertices=count, head_faces=int(shown.sum()),
+        textures=[(t[1].shape[1], t[1].shape[0], k, data) for t, data, k in zip(tiles, packed, owners)],
         luts=luts,
         indices=np.array([four for _, four in quads]).ravel(),
         two_sided=np.array(two_sided),
-        positions=np.round(bound * 65536), fine_positions=np.round(np.vstack([bound[:first], fine_points]) * 65536),
-        behind=np.array(depth), fine_behind=np.array(fine_depth),
+        positions=np.round(bound * 65536),
+        behind=np.array(depth),
         bones=rows, normals=np.clip(np.round(bound_normals * 16384), -32767, 32767),
         clips=[np.array([[np.round(np.concatenate(
             [m[0, :3], m[1, :3], m[2, :3], m[3, :3] - [frame[0][3][0], 0, frame[0][3][2]]]) * 65536)
@@ -903,16 +902,14 @@ def blob(fighter):
     put(fighter["indices"], ">u2")
     put(fighter["two_sided"], "u1")
     put(fighter["positions"], ">i4")
-    put(fighter["fine_positions"], ">i4")
     put(fighter["behind"], "i1")
-    put(fighter["fine_behind"], "i1")
     put(fighter["bones"], "u1")
     put(fighter["normals"], ">i2")
     for clip in fighter["clips"]:
         put(clip, ">i4")
 
-    header_bytes = 32 * 4
-    records = header_bytes                              # one per face, then the fine head's
+    header_bytes = 28 * 4
+    records = header_bytes                              # one per face
     at = records + 12 * len(fighter["textures"])
     offsets = []
     for data in sections:
@@ -924,11 +921,11 @@ def blob(fighter):
         table.append(struct.pack(">4HI", width, height, lut, 0, at))
         texels.append(data + bytes(-len(data) % 4))
         at += len(texels[-1])
-    header = [0x56463346, fighter["vertices"], fighter["faces"], fighter["fine_faces"], len(fighter["luts"]) // 16]
+    header = [0x56463348, fighter["vertices"], fighter["faces"], len(fighter["luts"]) // 16]
     header += [len(clip) for clip in fighter["clips"]]
-    header += [records, records + 12 * fighter["faces"]] + offsets
+    header += [records] + offsets
     assert len(header) * 4 == header_bytes
-    return struct.pack(">32I", *header) + b"".join(table + sections + texels)
+    return struct.pack(">28I", *header) + b"".join(table + sections + texels)
 
 
 def write_fighters(sides):
@@ -941,8 +938,9 @@ def write_fighters(sides):
     for fighter in fighters:
         lut = np.array(fighter["luts"]).reshape(-1, 16)
         owner = [t[2] for t in fighter["textures"]]
-        body.extend(lut[owner[:fighter["faces"]]])
-        face.extend(lut[owner[fighter["faces"]:]])
+        first_head = fighter["faces"] - fighter["head_faces"]
+        body.extend(lut[owner[:first_head]])
+        face.extend(lut[owner[first_head:]])
     palette, codes = hires_colours(body, face)
     disc = OUT / "disc"
     disc.mkdir(exist_ok=True)

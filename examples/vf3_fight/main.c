@@ -1,12 +1,12 @@
 /* Akira and Wolf over the VF3 Lion stage, moved by the game's own motion clips.
  *
  * Every vertex hangs from one of the 18 bones the retail pose solver drives,
- * and every face is a VDP1 quad with its own small texture and Gouraud table.
+ * and every face is a VDP1 quad with its own small texture.
  * The arena costs the CPU nothing per dot: RBG0 draws the platform in
- * perspective below the horizon and the ceiling above it, and NBG0 scrolls a full turn of the hall behind it, while the
- * camera orbits to keep both fighters side by side.
+ * perspective. NBG0 draws the hall and NBG1 draws the platform rails
+ * with a vertical scroll for each column of cells.
  *
- * X switches between 704x448 and 320x224. In 704x448 a dot is a code of one
+ * At 704x448 a dot is a code of one
  * 256-colour palette and cannot be Gouraud shaded: every face has LIGHTS
  * tables of codes, and takes the one that fits its light.
  *
@@ -19,7 +19,7 @@
 #include <saturn/cd_mount.h>
 #include <saturn/cdda.h>
 #include <saturn/loader.h>
-#include <saturn/hud.h>
+#include "fight_hud.h"
 
 #include "../common/example_util.h"
 #include "fighter_data.h"
@@ -27,37 +27,39 @@
 #include "generated/stage.h"
 
 enum {
-    WIDTH = 320, HEIGHT = 224,                  /* the picture, in any mode's units */
-    FOCAL = 326, HORIZON = 120,                 /* as in prepare.py */
+    SCREEN_WIDTH = 704, SCREEN_HEIGHT = 448,
+    /* The stage maps use square units. Each spans 2.2 dots by two lines. */
+    STAGE_WIDTH = 320, STAGE_HEIGHT = 224,
+    FOCAL = 326, HORIZON = 110,                 /* as in prepare.py */
     /* VDP1 coordinates have their origin in the middle of the screen. */
-    DRAW_Y = HORIZON - HEIGHT / 2,
-    OFF_SCREEN = 1023 - 704 / 2,
-    ONE = 65536,
+    DRAW_Y = HORIZON - STAGE_HEIGHT / 2,
+    OFF_SCREEN = 1023 - SCREEN_WIDTH / 2,
+    ONE = 65536, ACROSS = ONE * 11 / 5, DOWN = 2 * ONE,
     PANORAMA_WIDTH = PANORAMA_COLUMNS * 8,
-    /* VDP2 VRAM, one bank each: RBG0 owns the first two. The panorama's name
-     * pages are only shown down to row 28, so the tables sit below that. */
+    /* RBG0 owns banks A0 and A1. The hall and rails share B0 characters.
+     * B1 holds the name pages and the floor tables below the visible rows. */
     FLOOR_CHARS = 0x00000, FLOOR_NAMES = 0x20000, BLANK_FLOOR = 0x24000,
-    CEILING_NAMES = 0x25000,
     PANORAMA_CHARS = 0x40000, PANORAMA_NAMES = 0x60000,
-    /* 16-colour palettes; the HUD's font owns the first. */
-    PANORAMA_PALETTE = 16, FLOOR_PALETTE = 32, CEILING_PALETTE = 33,
+    NEAR_NAMES = 0x70000,
+    /* 16-colour palettes. */
+    PANORAMA_PALETTE = 16, FLOOR_PALETTE = 32,
     HIRES_BANK = 3, LIGHTS = 6,                 /* 256-colour bank; tables a face */
-    COEFFICIENTS = 0x62000, PARAMS = 0x63000,
+    COEFFICIENTS = 0x62000, PARAMS = 0x63000, RAIL_SCROLL = 0x63400,
+    RAIL_CELLS = 96, RAIL_SCALE = 30, RAIL_TABLE_STRIDE = 0x200,
+    MAX_TURN_PER_FIELD = 80,                  /* about 0.44 degrees */
     PUNCH_AT = 10, KICK_AT = 15,                /* ticks into the clip */
 };
 #define METRES(cm) ((int32_t)((cm) * 65536 / 100))
-#define NEAREST METRES(300)
+#define NEAREST METRES(415)
 #define FARTHEST_GAP METRES(500)
-#define EYE METRES(85)
-#define CEILING METRES(360)                 /* above the eye */
+#define EYE METRES(120)
+/* Half the fighters' gap and a margin at each side, as a distance. */
+#define CAMERA_DISTANCE(gap) (((gap) / 2 + METRES(85)) / 152 * FOCAL)
 
-/* 704 dots cover what 352 do, a little wider than 320 on screen: the scale
- * keeps the 320 x 224 framing. */
-static const struct { uint16_t width, height; int32_t across, down; } modes[] = {
-    {704, 448, ONE * 11 / 5, 2 * ONE}, {320, 224, ONE, ONE},
-};
-static unsigned mode;
-static int hires(void) { return modes[mode].height == 448; }
+_Static_assert(sizeof panorama_dots <= PANORAMA_NAMES - PANORAMA_CHARS,
+               "The hall patterns must fit in VDP2 bank B0");
+_Static_assert(sizeof panorama_names / sizeof panorama_names[0] == 2 * PANORAMA_ROWS * PANORAMA_COLUMNS,
+               "Regenerate the hall and rails with prepare.py --stage-only");
 
 typedef struct {
     int32_t x, z;               /* ring position, metres */
@@ -75,33 +77,31 @@ static fighter_data_t cast[2];
 /* What is read every frame, copied to High Work RAM: Low is several times
  * slower to read. The texels and the clips' 864 bytes a frame stay where they are. */
 static struct {
-    sat_vec3_t vertices[MAX_VERTICES], fine_vertices[MAX_VERTICES];
+    sat_vec3_t vertices[MAX_VERTICES];
     int16_t normals[MAX_VERTICES][3];
     uint16_t indices[MAX_FACES * 4];
     uint8_t bones[MAX_VERTICES], two_sided[MAX_FACES];
-    int8_t behind[MAX_VERTICES], fine_behind[MAX_VERTICES];
+    int8_t behind[MAX_VERTICES];
 } hot[2];
 
 static sat_vdp1_texture_t textures[2][MAX_FACES];
 /* One block, so the Master can drop its stale copy of what the Slave wrote. */
 static struct {
     sat_projected_vertex_t screen[2][MAX_VERTICES];         /* w is the view depth */
-    uint16_t shade[2][MAX_VERTICES];                        /* 704 x 448: the grey alone */
+    uint16_t shade[2][MAX_VERTICES];                        /* brightness per corner */
     sat_scene3d_material_program_t programs[2][MAX_FACES];
 } posed;
 /* 704 x 448: CMDCOLR of each face's first table; LIGHTS tables in a row. */
 static uint16_t face_tables[2][MAX_FACES];
 /* The camera, and both fighters as it sees them. */
 static struct {
-    int32_t cosine, sine;       /* right is (cos, -sin), forward (sin, cos) */
+    sat_fx16_t cosine, sine;    /* right is (cos, -sin), forward (sin, cos) */
     int32_t distance;
     struct { int32_t x, z, dx, dz; } placed[2];
 } view = {-ONE, 0, NEAREST, {{0, 0, 0, 0}, {0, 0, 0, 0}}};
-static unsigned pose_buffer;
 
 /* The library's painter: one queue for both fighters, so they can cross in
- * depth. Every face is a compiled material with its own Gouraud table in VDP1
- * VRAM, in two copies so the VDP1 never reads one being rewritten. */
+ * depth. Each face selects a brightness table in its compiled material. */
 enum { FACES = 2 * MAX_FACES };
 static sat_scene3d_faces_t queue;
 static sat_scene3d_face_t cold_faces[FACES] __attribute__((section(".wram_l")));
@@ -115,8 +115,6 @@ static sat_scene3d_instance_binding_t bindings[2];
 static sat_scene3d_instance_t instances[2];
 static uint16_t corner_offsets[2][MAX_FACES * 4];
 static uint16_t face_materials[MAX_FACES];                  /* face n: material n */
-static uint16_t table_address[2][2][MAX_FACES];
-static volatile uint32_t* tables[2][2];
 static uint32_t random_state = 0x2545F491u;
 
 static unsigned clip_frames(const fighter_t* f) { return (unsigned)cast[f->who].header->clip_frames[f->clip]; }
@@ -182,10 +180,12 @@ static void cpu(fighter_t* f, int32_t gap) {
     control(f, held, pressed);
 }
 
-static void strike(const fighter_t* f, fighter_t* other, int32_t gap) {
+static void strike(const fighter_t* f, fighter_t* other, int32_t gap, unsigned* life) {
     const int punch = f->clip == CLIP_PUNCH && f->tick == PUNCH_AT;
     const int kick = f->clip == CLIP_KICK && f->tick == KICK_AT;
     if ((!punch && !kick) || gap > METRES(punch ? 125 : 160) || other->clip == CLIP_GUARD) return;
+    const unsigned damage = punch ? 10 : 15;
+    *life = *life > damage ? *life - damage : 0;
     other->clip = CLIP_HIT;
     other->tick = 0;
     other->x += sat_fx16_mul(f->dx, METRES(25));
@@ -196,9 +196,25 @@ static int32_t clamp(int32_t v, int32_t low, int32_t high) {
     return v < low ? low : v > high ? high : v;
 }
 
-/* One 60 Hz step of both fighters; returns the gap between them. */
-static int32_t simulate(fighter_t* f, const sat_pad_state_t* first, const sat_pad_state_t* second,
-                        uint16_t pressed0, uint16_t pressed1) {
+static void start_round(fighter_t* f, match_t* match, unsigned hz) {
+    if (match->wins[0] == MATCH_WINS || match->wins[1] == MATCH_WINS)
+        match->wins[0] = match->wins[1] = 0;
+    match->life[0] = match->life[1] = FULL_LIFE;
+    match->fields_left = ROUND_SECONDS * hz;
+    match->result_fields = 0;
+    /* The camera starts turned to the throne stairs, so left is +x. */
+    f[0] = (fighter_t){.x = METRES(95)};
+    f[1] = (fighter_t){.who = 1, .x = -METRES(95)};
+}
+
+/* One field of play, including the hold on the final pose. */
+static void simulate(fighter_t* f, match_t* match, unsigned hz,
+                     const sat_pad_state_t* first, const sat_pad_state_t* second,
+                     uint16_t pressed0, uint16_t pressed1) {
+    if (match->result_fields) {
+        if (--match->result_fields) return;
+        start_round(f, match, hz);
+    }
     const int32_t ox = f[1].x - f[0].x, oz = f[1].z - f[0].z;
     const sat_vec3_t offset = {ox, 0, oz};
     int32_t gap = sat_vec3_length(&offset);
@@ -222,7 +238,7 @@ static int32_t simulate(fighter_t* f, const sat_pad_state_t* first, const sat_pa
             me->x -= sat_fx16_mul(me->dz * me->side, METRES(2));
             me->z += sat_fx16_mul(me->dx * me->side, METRES(2));
         }
-        strike(me, &f[i ^ 1], gap);
+        strike(me, &f[i ^ 1], gap, &match->life[i ^ 1]);
     }
     /* Bodies do not pass through each other, nor leave the camera behind. */
     const int32_t push = gap < METRES(75) ? (METRES(75) - gap) / 2
@@ -240,7 +256,12 @@ static int32_t simulate(fighter_t* f, const sat_pad_state_t* first, const sat_pa
             me->tick = 0;
         }
     }
-    return gap;
+    --match->fields_left;
+    if (!match->fields_left || !match->life[0] || !match->life[1]) {
+        if (match->life[0] != match->life[1])
+            ++match->wins[match->life[0] < match->life[1]];
+        match->result_fields = 2 * hz;
+    }
 }
 
 static inline int32_t mul(int32_t a, int32_t b) {
@@ -277,55 +298,40 @@ static void transform(const fighter_t* f, int side) {
                         sat_fx16_mul(axis[2], light[2]);
         }
     }
-    /* The bones carry the mode's scale, so a vertex does not pay for it. */
-    const int32_t across = modes[mode].across, down = modes[mode].down;
-    const int32_t draw_y = DRAW_Y * (down / ONE), eye = EYE * (down / ONE);
-    const int fine = hires();
-    if (fine) {
-        for (int b = 0; b < 18; ++b)
-            for (int c = 0; c < 12; c += 3) {
-                bones[b][c] = mul(bones[b][c], across);
-                bones[b][c + 1] = mul(bones[b][c + 1], down);
-            }
-    }
-    const sat_vec3_t* vertices = fine ? who->fine_vertices : who->vertices;
-    const int8_t* behind = fine ? who->fine_behind : who->behind;
+    /* Scale each bone once so the vertex loop works in screen dots. */
+    for (int b = 0; b < 18; ++b)
+        for (int c = 0; c < 12; c += 3) {
+            bones[b][c] = mul(bones[b][c], ACROSS);
+            bones[b][c + 1] = mul(bones[b][c + 1], DOWN);
+        }
     for (unsigned i = 0; i < vertex_count; ++i) {
         const int16_t* n = who->normals[i];
         const int32_t* l = lit[who->bones[i]];
         /* Normal is 2.14, light 16.16: the dot lands in 2.14 again. */
         const int32_t dot = (n[0] * (l[0] >> 2) + n[1] * (l[1] >> 2) + n[2] * (l[2] >> 2)) >> 14;
         const int grey = clamp(((dot * 13) >> 14) - 6, -8, 2);
-        posed.shade[side][i] = fine ? (uint16_t)(2 - grey)
-                                    : sat_gouraud_rgb(grey, grey, grey < 0 ? grey + 2 : grey);
-        const sat_vec3_t* v = &vertices[i];
+        posed.shade[side][i] = (uint16_t)(2 - grey);
+        const sat_vec3_t* v = &who->vertices[i];
         const int32_t* m = bones[who->bones[i]];
         /* One 64-bit sum per row: DMULS.L inline instead of nine calls. */
         const int32_t x = (int32_t)(((int64_t)m[0] * v->x + (int64_t)m[3] * v->y + (int64_t)m[6] * v->z) >> 16) + m[9];
         const int32_t y = (int32_t)(((int64_t)m[1] * v->x + (int64_t)m[4] * v->y + (int64_t)m[7] * v->z) >> 16) + m[10];
         const int32_t z = (int32_t)(((int64_t)m[2] * v->x + (int64_t)m[5] * v->y + (int64_t)m[8] * v->z) >> 16) + m[11];
         const int32_t scale = sat_fx16_div(FOCAL * ONE, z);
-        int32_t sx = mul(scale, x) >> 16, sy = draw_y + (mul(scale, eye - y) >> 16);
+        int32_t sx = mul(scale, x) >> 16, sy = DRAW_Y * 2 + (mul(scale, EYE * 2 - y) >> 16);
         /* Well off the screen, a corner stays where a VDP1 command can say it. */
         if ((uint32_t)(sx + OFF_SCREEN) > 2 * OFF_SCREEN) sx = sx < 0 ? -OFF_SCREEN : OFF_SCREEN;
         if ((uint32_t)(sy + OFF_SCREEN) > 2 * OFF_SCREEN) sy = sy < 0 ? -OFF_SCREEN : OFF_SCREEN;
         posed.screen[side][i].x = (int16_t)sx;
         posed.screen[side][i].y = (int16_t)sy;
-        posed.screen[side][i].w = z + METRES(behind[i]) / 10;
+        posed.screen[side][i].w = z + METRES(who->behind[i]) / 10;
     }
     const uint16_t* shade = posed.shade[side];
-    if (fine) {
-        /* Four corners of 0 to 10 steps down pick one of the LIGHTS tables. */
-        const uint16_t* k = who->indices;
-        for (unsigned f = 0; f < face_count; ++f, k += 4)
-            posed.programs[side][f].command[3] = (uint16_t)(
-                face_tables[side][f] + ((shade[k[0]] + shade[k[1]] + shade[k[2]] + shade[k[3]] + 4) >> 3) * 4);
-        return;
-    }
-    /* This CPU also writes its fighter's shading, two corners per long word. */
-    volatile uint32_t* out = tables[side][pose_buffer];
-    for (unsigned k = 0; k < face_count * 4u; k += 2u)
-        *out++ = (uint32_t)shade[who->indices[k]] << 16 | shade[who->indices[k + 1u]];
+    /* Four corners of 0 to 10 steps down pick one of the LIGHTS tables. */
+    const uint16_t* k = who->indices;
+    for (unsigned f = 0; f < face_count; ++f, k += 4)
+        posed.programs[side][f].command[3] = (uint16_t)(
+            face_tables[side][f] + ((shade[k[0]] + shade[k[1]] + shade[k[2]] + shade[k[3]] + 4) >> 3) * 4);
 }
 
 /* Range task: each CPU poses one fighter. */
@@ -334,11 +340,10 @@ static void transform_range(void* context, uint32_t begin, uint32_t end) {
 }
 
 /* 704 x 448: the fighter's colour tables darkened step by step, as codes of
- * the shared palette, and the textures with the head's finer ones. */
-static void upload_hires(int side) {
+ * the shared palette. */
+static void upload_fighter(int side) {
     const fighter_data_t* who = &cast[side];
     const unsigned faces = (unsigned)who->header->faces, luts = (unsigned)who->header->luts;
-    const unsigned body = faces - (unsigned)who->header->fine_faces;
     const uint32_t words = luts * LIGHTS * 16u;
     uint32_t offset;
     sat_example_must(sat_vdp1_vram_reserve(words * 2u + 24u, &offset));
@@ -359,42 +364,24 @@ static void upload_hires(int side) {
         }
     }
     for (unsigned f = 0; f < faces; ++f) {
-        const fighter_texture_t* t = f < body ? &who->textures[f] : &who->fine_textures[f - body];
+        const fighter_texture_t* t = &who->textures[f];
         face_tables[side][f] = (uint16_t)(first + t->lut * LIGHTS * 4u);
         sat_example_must(sat_tex_upload_lut4_pixels(&textures[side][f], who->file + t->texels,
                                                     t->width, t->height, face_tables[side][f]));
     }
 }
 
-static void upload_lores(int side) {
-    const fighter_data_t* who = &cast[side];
-    uint16_t first = 0;
-    for (unsigned l = 0; l < who->header->luts; ++l) {
-        uint16_t handle = 0;
-        sat_example_must(sat_vdp1_upload_lut(&who->luts[l * 16u], &handle));
-        if (l == 0) first = handle;             /* the rest follow back to back */
-    }
-    for (unsigned f = 0; f < who->header->faces; ++f) {
-        const fighter_texture_t* t = &who->textures[f];
-        sat_example_must(sat_tex_upload_lut4_pixels(&textures[side][f], who->file + t->texels,
-                                                    t->width, t->height, (uint16_t)(first + t->lut * 4u)));
-    }
-}
-
 static void setup_fighters(void) {
-    if (hires()) {
-        const uint16_t white = SAT_COLOR_WHITE;
-        sat_example_must(sat_vdp2_palette_upload(&white, 1, HIRES_BANK * 256 + 1));
-        sat_example_must(sat_vdp2_palette_upload(hires_palette, sizeof hires_palette / sizeof hires_palette[0],
-                                                 HIRES_BANK * 256 + HIRES_FIRST));
-        sat_example_must(sat_vdp2_sprite_palette_bank_set(HIRES_BANK));
-    }
+    const uint16_t white = SAT_COLOR_WHITE;
+    sat_example_must(sat_vdp2_palette_upload(&white, 1, HIRES_BANK * 256 + 1));
+    sat_example_must(sat_vdp2_palette_upload(hires_palette, sizeof hires_palette / sizeof hires_palette[0],
+                                             HIRES_BANK * 256 + HIRES_FIRST));
+    sat_example_must(sat_vdp2_sprite_palette_bank_set(HIRES_BANK));
     for (unsigned f = 0; f < MAX_FACES; ++f) face_materials[f] = (uint16_t)f;
     for (int side = 0; side < 2; ++side) {
         const fighter_data_t* who = &cast[side];
         const unsigned faces = (unsigned)who->header->faces;
-        if (hires()) upload_hires(side);
-        else upload_lores(side);
+        upload_fighter(side);
         for (unsigned f = 0; f < faces; ++f) {
             materials[side][f] = (sat_scene3d_material_t){0};
             materials[side][f].kind = SAT_SCENE3D_INDEXED_TEXTURED;
@@ -404,15 +391,6 @@ static void setup_fighters(void) {
         for (unsigned k = 0; k < faces * 4u; ++k)
             corner_offsets[side][k] = (uint16_t)(who->indices[k] * sizeof(sat_projected_vertex_t));
     }
-    for (int side = 0; side < 2 && !hires(); ++side)
-        for (int copy = 0; copy < 2; ++copy) {
-            const unsigned faces = (unsigned)cast[side].header->faces;
-            uint32_t offset;
-            sat_example_must(sat_vdp1_vram_reserve(faces * 8u, &offset));
-            tables[side][copy] = (volatile uint32_t*)sat_vdp1_vram_address(offset, faces * 8u);
-            for (unsigned f = 0; f < faces; ++f)
-                table_address[side][copy][f] = (uint16_t)((offset >> 3) + f);
-        }
     /* The queue reads no mesh vertex: the fighters arrive already projected. */
     static sat_vec3_t unused[1];
     for (int side = 0; side < 2; ++side) {
@@ -448,9 +426,8 @@ static void draw_fighters(void) {
     static const sat_mat4_t identity = {{ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE, 0, 0, 0, 0, ONE}};
     static sat_vec3_t unused_world[1];
     sat_example_must(sat_scene3d_faces_begin(&queue, &identity, &eye, &forward,
-                                             METRES(50), modes[mode].width, modes[mode].height));
+                                             METRES(50), SCREEN_WIDTH, SCREEN_HEIGHT));
     for (int side = 0; side < 2; ++side) {
-        instances[side].face_gouraud_first = hires() ? 0 : table_address[side][pose_buffer][0];
         sat_example_must(sat_scene3d_faces_submit_instance(&queue, &instances[side],
             SAT_SCENE3D_SLOT_INHERIT, posed.screen[side], unused_world));
     }
@@ -459,56 +436,131 @@ static void draw_fighters(void) {
 
 static void draw_shadow(int side) {
     const int32_t scale = sat_fx16_div(FOCAL * ONE, view.placed[side].z);
-    /* Smaller in 448 lines, where the VDP1 has one field for the whole list. */
-    const int32_t size = hires() ? METRES(22) : METRES(45);
-    const int32_t wide = sat_fx16_mul(scale, modes[mode].across), high = scale * (modes[mode].down / ONE);
+    /* Small shadows leave the VDP1 time to draw the whole list in one field. */
+    const int32_t size = METRES(22);
+    const int32_t wide = sat_fx16_mul(scale, ACROSS), high = scale * 2;
     const int16_t x = (int16_t)(sat_fx16_mul(wide, view.placed[side].x) >> 16);
-    const int16_t y = (int16_t)(DRAW_Y * (modes[mode].down / ONE) + (sat_fx16_mul(high, EYE) >> 16));
+    const int16_t y = (int16_t)(DRAW_Y * 2 + (sat_fx16_mul(high, EYE) >> 16));
     const int16_t w = (int16_t)(sat_fx16_mul(wide, size) >> 16);
     const int16_t h = (int16_t)(sat_fx16_mul(high, size) >> 18);
     sat_polygon_cmd_t shadow = {{(int16_t)(x - w), x, (int16_t)(x + w), x},
                                 {y, (int16_t)(y - h), y, (int16_t)(y + h)},
-                                hires() ? hires_code[0] : 0x8000u, SAT_SPRITE_FLAG_MESH};
+                                hires_code[0], SAT_SPRITE_FLAG_MESH};
     sat_example_must(sat_vdp1_draw_polygon(&shadow));
 }
 
-/* Metres from a point to the hall's edge, straight ahead. */
-static int32_t to_edge(int32_t x, int32_t z) {
-    int32_t best = METRES(4000);
-    const int32_t ahead[2] = {view.sine, view.cosine}, at[2] = {x, z};
-    const int32_t edge[2] = {METRES(1960), METRES(800)};
-    for (int i = 0; i < 2; ++i) {
-        const int32_t speed = ahead[i] < 0 ? -ahead[i] : ahead[i];
-        const int32_t left = edge[i] - (ahead[i] < 0 ? -at[i] : at[i]);
-        if (speed < ONE / 32) continue;
-        const int32_t distance = sat_fx16_div(left, speed);
-        if (distance < best) best = distance;
-    }
-    return best < METRES(100) ? METRES(100) : best;
+/* Metres from a point to the layer's reference depth, straight ahead. */
+/* Distance from the ring's middle to the platform's edge along the view: an
+ * ellipse through the RBG0 map's sides, so that it changes smoothly in a turn. */
+static int32_t platform_edge(void) {
+    const sat_vec3_t v = {view.sine / 12, 0, view.cosine / 8};
+    return sat_fx16_div(ONE, sat_vec3_length(&v));
 }
 
-/* VF3's camera: it turns until the fighters stand side by side, closes in as
- * they meet and backs off as they part. */
-static struct { sat_vdp2_rotation_params_t floor, ceiling; int32_t zoom, x, y; } backdrop;
+/* The coordinate step the VDP2 will really use for a magnification: it has
+ * eight fraction bits, and a scroll worked out from the exact value would
+ * make the picture shake sideways as it grows. */
+static int32_t zoom_step(int32_t zoom) {
+    return (int32_t)(((1ull << 32) / (uint32_t)zoom) & ~0xFFull);
+}
 
+static struct {
+    sat_vdp2_rotation_params_t floor;
+    int32_t zoom, x, y;
+    int32_t rail_x, rail_y, rail_zoom_x, rail_zoom_y;
+    int32_t rail_scroll[RAIL_CELLS];
+} backdrop;
+static sat_vdp2_layer_config_t rail_layer;
+
+/* Clip before dividing. An off-screen endpoint close to the eye can
+ * project past the range of a signed 16.16 screen coordinate. */
+static int32_t rail_endpoint(int32_t x, int32_t depth) {
+    const int32_t limit = STAGE_WIDTH / 2 * depth;
+    const int32_t projected = FOCAL * x;
+    if (projected <= -limit) return -STAGE_WIDTH / 2 * ONE;
+    if (projected >= limit) return STAGE_WIDTH / 2 * ONE;
+    return sat_fx16_div(projected, depth);
+}
+
+/* Project the rail's ends, clipping to the view before estimating the
+ * horizontal scale. The vertical cell table follows the line of its feet. */
+static void project_rail(int32_t eye_x, int32_t eye_z) {
+    const int side = view.sine < 0 ? -1 : 1;
+    const int32_t dx = side * METRES(805) - eye_x;
+    const int32_t half = STAGE_WIDTH / 2 * ONE;
+    int32_t left = -half, right = half;
+    const int32_t z0 = side * METRES(800) - eye_z;
+    const int32_t z1 = -side * METRES(800) - eye_z;
+    const int32_t depth0 = mul(dx, view.sine) + mul(z0, view.cosine);
+    const int32_t depth1 = mul(dx, view.sine) + mul(z1, view.cosine);
+    if (depth0 > 0) {
+        const int32_t x = mul(dx, view.cosine) - mul(z0, view.sine);
+        left = rail_endpoint(x, depth0);
+    }
+    if (depth1 > 0) {
+        const int32_t x = mul(dx, view.cosine) - mul(z1, view.sine);
+        right = rail_endpoint(x, depth1);
+    }
+    if (right <= left || side * dx <= 0 || (depth0 <= 0 && depth1 <= 0)) {
+        backdrop.rail_x = 512 * ONE;
+        backdrop.rail_y = 0;
+        backdrop.rail_zoom_x = backdrop.rail_zoom_y = ONE;
+        return;
+    }
+
+    /* Intersect the rays at either edge of the visible section with x = +/-8.05. */
+    const int32_t a = left / FOCAL, b = right / FOCAL;
+    const int32_t da = sat_fx16_div(dx, view.sine + mul(a, view.cosine));
+    const int32_t db = sat_fx16_div(dx, view.sine + mul(b, view.cosine));
+    const int32_t ua = RAIL_SCALE * side * (z0 - mul(da, view.cosine - mul(a, view.sine)));
+    const int32_t ub = RAIL_SCALE * side * (z0 - mul(db, view.cosine - mul(b, view.sine)));
+    const int32_t zoom_x = clamp(sat_fx16_div(right - left, ub - ua), ONE / 2, 2 * ONE);
+    const int32_t zoom_y = clamp(sat_fx16_div(FOCAL * ONE / RAIL_SCALE, (da + db) / 2), ONE / 2, 2 * ONE);
+    backdrop.rail_zoom_x = zoom_x;
+    backdrop.rail_zoom_y = zoom_y;
+    /* At a grazing angle the minimum zoom can stretch the rail. Keep the
+     * visible endpoint fixed and let the rest run off the screen. */
+    const int32_t step = zoom_step(mul(zoom_x, ACROSS));
+    const int32_t origin = left == -half ? ub - mul(mul(right + half, ACROSS), step)
+                                         : ua - mul(mul(left + half, ACROSS), step);
+    backdrop.rail_x = (side > 0 ? 1024 * ONE : 0) + origin;
+    backdrop.rail_y = HORIZON * ONE - SCREEN_HEIGHT * HORIZON / STAGE_HEIGHT * zoom_step(mul(zoom_y, DOWN));
+
+    /* The rail base is at HORIZON in the map. In the view its height is
+     * EYE * (FOCAL * sine + x * cosine) / dx below the horizon. */
+    const int32_t slope = sat_fx16_div(mul(EYE, view.cosine), dx);
+    const int32_t centre = sat_fx16_div(mul(EYE, FOCAL * view.sine), dx);
+    for (int i = 0; i < RAIL_CELLS; ++i) {
+        const int32_t x = mul((i * 8 + 4) * ONE, zoom_x) - half;
+        backdrop.rail_scroll[i] = -sat_fx16_div(centre + mul(slope, x), zoom_y);
+    }
+}
+
+/* Turn until the fighters stand side by side and back off as they part. */
 static void move_camera(const fighter_t* f, unsigned elapsed) {
     static sat_angle16_t yaw = 0x8000u;
+    static int32_t middle_x, middle_z;
     const int32_t ox = f[1].x - f[0].x, oz = f[1].z - f[0].z;
     /* Either side will do: the turn is never more than a quarter. */
     int16_t turn = (int16_t)(sat_atan2_16(-oz, ox) - yaw);
     if (turn > 0x4000 || turn < -0x4000) turn = (int16_t)(turn + 0x8000);
     const sat_vec3_t offset = {ox, 0, oz};
-    /* FOCAL * (half the gap + 60 cm) / distance = 152 dots. */
-    int32_t wanted = (sat_vec3_length(&offset) / 2 + METRES(60)) / 152 * FOCAL;
+    /* Leave 85 cm at each side of the fighters as they move apart. */
+    int32_t wanted = CAMERA_DISTANCE(sat_vec3_length(&offset));
     if (wanted < NEAREST) wanted = NEAREST;
+    const int32_t target_x = f[0].x + ox / 2, target_z = f[0].z + oz / 2;
+    /* Follow the pair's midpoint over several fields. A hit can move a
+     * fighter a quarter metre in one tick, and the camera used to jump too. */
     while (elapsed--) {
-        yaw = (sat_angle16_t)(yaw + turn / 16);
-        turn = (int16_t)(turn - turn / 16);
+        const int32_t step = clamp(turn / 24, -MAX_TURN_PER_FIELD, MAX_TURN_PER_FIELD);
+        yaw = (sat_angle16_t)(yaw + step);
+        turn = (int16_t)(turn - step);
+        middle_x += (target_x - middle_x) / 6;
+        middle_z += (target_z - middle_z) / 6;
         view.distance += (wanted - view.distance) / 16;
     }
     sat_sincos16(yaw, &view.sine, &view.cosine);
 
-    const int32_t middle_x = f[0].x + ox / 2, middle_z = f[0].z + oz / 2;
     for (int i = 0; i < 2; ++i) {
         const int32_t x = f[i].x - middle_x, z = f[i].z - middle_z;
         view.placed[i].x = sat_fx16_mul(x, view.cosine) - sat_fx16_mul(z, view.sine);
@@ -523,9 +575,9 @@ static void move_camera(const fighter_t* f, unsigned elapsed) {
     const int32_t eye_x = middle_x - sat_fx16_mul(view.sine, view.distance);
     const int32_t eye_z = middle_z - sat_fx16_mul(view.cosine, view.distance);
     sat_vdp2_rotation_params_t params = {0};
-    params.xst = -WIDTH / 2 * ONE;
+    params.xst = -STAGE_WIDTH / 2 * ONE;
     params.yst = FOCAL * ONE;
-    params.dx = hires() ? ONE * 10 / 11 : ONE;          /* RBG0 stays 352 dots by 224 lines */
+    params.dx = ONE * 10 / 11;          /* RBG0 stays 352 dots by 224 lines */
     params.matrix[0] = view.cosine * 2 / 3;
     params.matrix[1] = view.sine * 2 / 3;
     params.matrix[3] = -view.sine;
@@ -536,21 +588,21 @@ static void move_camera(const fighter_t* f, unsigned elapsed) {
     params.coefficient_address = COEFFICIENTS;
     params.coefficient_step = ONE;
     backdrop.floor = params;
-    /* The ceiling's map holds 32 dots a metre both ways. */
-    params.matrix[0] = view.cosine;
-    params.matrix[1] = view.sine;
-    params.mx = 1024 * ONE + eye_x * 32;
-    params.my = 1024 * ONE + eye_z * 32;
-    params.coefficient_address = COEFFICIENTS + HEIGHT * 4;
-    backdrop.ceiling = params;
-    /* The panorama was drawn from 1.7 m behind the middle of the ring: it
-     * grows as the camera nears the hall's edge, so its foot stays on the
-     * platform's. */
-    int32_t zoom = sat_fx16_div(to_edge(0, 0) + METRES(170), to_edge(eye_x, eye_z));
-    zoom = clamp(zoom, ONE, 2 * ONE);
+    /* The hall grows as the camera comes in, at the rate of the platform's far
+     * edge, where it meets the floor: 1 with the camera farthest out. */
+    const int32_t sideways = mul(middle_x, view.cosine) - mul(middle_z, view.sine);
+    const int32_t edge = platform_edge();
+    int32_t depth = edge + view.distance - mul(middle_x, view.sine) - mul(middle_z, view.cosine);
+    if (depth < NEAREST) depth = NEAREST;
+    const int32_t zoom = clamp(sat_fx16_div(edge + CAMERA_DISTANCE(FARTHEST_GAP), depth),
+                               ONE, 2 * ONE);
+    /* The zoom widens this angle's dots too. */
+    const sat_angle16_t bearing = yaw + sat_atan2_16(sideways, mul(depth, zoom));
     backdrop.zoom = zoom;
-    backdrop.x = (int32_t)yaw * PANORAMA_WIDTH - sat_fx16_div(WIDTH / 2 * ONE, zoom);
-    backdrop.y = HORIZON * ONE - sat_fx16_div(HORIZON * ONE, zoom);
+    backdrop.x = (int32_t)bearing * PANORAMA_WIDTH - SCREEN_WIDTH / 2 * zoom_step(mul(zoom, ACROSS));
+    /* Row HORIZON of the map stays on the screen's horizon. */
+    backdrop.y = HORIZON * ONE - SCREEN_HEIGHT * HORIZON / STAGE_HEIGHT * zoom_step(mul(zoom, DOWN));
+    project_rail(eye_x, eye_z);
 }
 
 /* Hands the camera to the VDP2. Only once the previous list's swap has been
@@ -560,10 +612,18 @@ static void publish_backdrop(void) {
     static unsigned buffer;
     sat_example_must(sat_vdp1_wait_swap_requested());
     buffer ^= 0x100u;
-    sat_example_must(sat_vdp2_rotation_write_params(PARAMS + buffer, &backdrop.floor, &backdrop.ceiling));
-    sat_example_must(sat_vdp2_layer_set_zoom(SAT_VDP2_NBG0, (uint32_t)mul(backdrop.zoom, modes[mode].across),
-                                             (uint32_t)mul(backdrop.zoom, modes[mode].down)));
+    /* Keep the displayed VCS entries intact until the same swap that
+     * publishes the next rotation table, scroll and zoom registers. */
+    rail_layer.vertical_cell_scroll_address = RAIL_SCROLL + (buffer ? RAIL_TABLE_STRIDE : 0);
+    sat_example_must(sat_vdp2_layer_configure(&rail_layer));
+    sat_example_must(sat_vdp2_vertical_cell_scroll_write(SAT_VDP2_NBG1, 0, backdrop.rail_scroll, RAIL_CELLS));
+    sat_example_must(sat_vdp2_rotation_write_params(PARAMS + buffer, &backdrop.floor, &backdrop.floor));
+    sat_example_must(sat_vdp2_layer_set_zoom(SAT_VDP2_NBG0, mul(backdrop.zoom, ACROSS),
+                                             mul(backdrop.zoom, DOWN)));
     sat_example_must(sat_vdp2_layer_set_scroll(SAT_VDP2_NBG0, backdrop.x, backdrop.y));
+    sat_example_must(sat_vdp2_layer_set_zoom(SAT_VDP2_NBG1, mul(backdrop.rail_zoom_x, ACROSS),
+                                             mul(backdrop.rail_zoom_y, DOWN)));
+    sat_example_must(sat_vdp2_layer_set_scroll(SAT_VDP2_NBG1, backdrop.rail_x, backdrop.rail_y));
 }
 
 static void write_name(uint32_t address, uint32_t name) {
@@ -572,7 +632,7 @@ static void write_name(uint32_t address, uint32_t name) {
 }
 
 static void setup_stage(void) {
-    static uint32_t coefficients[HEIGHT * 2];           /* the floor's, the ceiling's */
+    static uint32_t coefficients[STAGE_HEIGHT];
     sat_example_must(sat_vdp2_vram_write_words(FLOOR_CHARS / 2, floor_dots,
                                                sizeof floor_dots / 2));
     sat_example_must(sat_vdp2_vram_write_words(PANORAMA_CHARS / 2, panorama_dots,
@@ -585,37 +645,33 @@ static void setup_stage(void) {
             write_name(FLOOR_NAMES + page * 0x1000 + i * 4,
                        (page & 2 ? 0 : 0x80000000u) | (page & 1 ? 0 : 0x40000000u) |
                        FLOOR_PALETTE << 16 | (uint32_t)floor_names[v * 32 + u] * 4);
-            /* The ceiling, 24 by 30 m: two panes four times over, then the end. */
-            const uint32_t cell = u < 24 && v < 30 ? ceiling_names[(v < 24 ? v % 6 : v - 18) * 24 + u] : 0;
-            write_name(CEILING_NAMES + page * 0x1000 + i * 4,
-                       (page & 2 ? 0 : 0x80000000u) | (page & 1 ? 0 : 0x40000000u) |
-                       (CEILING_PALETTE + (cell >> 15)) << 16 | (cell & 0x7FFFu) * 4);
         }
     for (uint32_t i = 0; i < 32 * 32; ++i) write_name(BLANK_FLOOR + i * 4, 0);
     for (uint32_t i = 0; i < 32 * PANORAMA_COLUMNS; ++i) {
         const uint32_t x = i % PANORAMA_COLUMNS, y = i / PANORAMA_COLUMNS;
+        const uint32_t cell = y * 64 + x % 64;
         const uint32_t name = y < PANORAMA_ROWS ? panorama_names[i] : 0;
-        write_name(PANORAMA_NAMES + x / 64 * 0x4000 + (y * 64 + x % 64) * 4,
+        write_name(PANORAMA_NAMES + x / 64 * 0x4000 + cell * 4,
                    ((name & 0xFFFF0000u) + (PANORAMA_PALETTE << 16)) | (PANORAMA_CHARS / 32 + (name & 0xFFFFu)));
+        const uint32_t near = y < PANORAMA_ROWS ? panorama_names[PANORAMA_ROWS * PANORAMA_COLUMNS + i] : 0;
+        const uint16_t word = (uint16_t)(((near >> 16) << 12) | (near & 0x3FFu));
+        sat_example_must(sat_vdp2_vram_write_words(NEAR_NAMES / 2 + x / 64 * 0x1000 + cell, &word, 1));
     }
     sat_example_must(sat_vdp2_palette_upload(floor_palette, 16, FLOOR_PALETTE * 16));
-    sat_example_must(sat_vdp2_palette_upload(ceiling_palette, 32, CEILING_PALETTE * 16));
     sat_example_must(sat_vdp2_palette_upload(panorama_palette, 256, PANORAMA_PALETTE * 16));
 
     sat_vdp2_layer_config_t hall;
     sat_vdp2_layer_config_default(SAT_VDP2_NBG0, &hall);
     hall.pattern_name_words = 2;
     hall.plane_pages_x = 2;
-    hall.priority = 4;
+    hall.priority = 3;
     hall.char_bank_mask = SAT_VDP2_BANK_B0;
     for (int i = 0; i < 4; ++i) hall.plane_address[i] = PANORAMA_NAMES + (i & 1) * 0x8000u;
 
-    /* A flagged line shows parameter set B, the ceiling. By the horizon both
-     * planes are past their edges, where the hall shows through. */
-    for (int y = 0; y < HEIGHT; ++y) {
-        const int below = y > HORIZON ? y - HORIZON : 1, above = y < HORIZON ? HORIZON - y : 1;
+    /* Hide the floor above the horizon to show the hall at its original height. */
+    for (int y = 0; y < STAGE_HEIGHT; ++y) {
+        const int below = y > HORIZON ? y - HORIZON : 1;
         coefficients[y] = sat_vdp2_rotation_coefficient(EYE * 64 / below, y <= HORIZON);
-        coefficients[HEIGHT + y] = sat_vdp2_rotation_coefficient(CEILING / above * 32, 0);
     }
     sat_vdp2_rotation_config_t floor;
     sat_vdp2_rotation_config_default(&floor);
@@ -626,21 +682,24 @@ static void setup_stage(void) {
     floor.over = SAT_VDP2_ROTATION_OVER_TRANSPARENT;
     floor.name_bank_mask = SAT_VDP2_BANK_A1;
     floor.char_bank_mask = SAT_VDP2_BANK_A0;
-    floor.coefficients_a.enabled = floor.coefficients_b.enabled = 1;
-    floor.parameter_mode = SAT_VDP2_ROTATION_PARAMETER_COEFFICIENT;
-    floor.map_b.plane_pages_x = floor.map_b.plane_pages_y = 1;
-    floor.map_b.over = SAT_VDP2_ROTATION_OVER_TRANSPARENT;
+    floor.coefficients_a.enabled = 1;
     floor.table_address = PARAMS;
     for (uint32_t i = 0; i < 16; ++i)
         floor.plane_address[i] = i % 4 < 2 && i / 4 < 2 ? FLOOR_NAMES + (i / 4 * 2 + i % 4) * 0x1000u
                                                         : BLANK_FLOOR;
-    for (uint32_t i = 0; i < 16; ++i) {
-        const uint32_t x = i % 4 - 1, y = i / 4 - 1;
-        floor.map_b.plane_address[i] = x < 2 && y < 2 ? CEILING_NAMES + (y * 2 + x) * 0x1000u : BLANK_FLOOR;
-    }
     sat_example_must(sat_vdp2_rotation_configure(&floor));
-    sat_example_must(sat_vdp2_rotation_write_coefficients(COEFFICIENTS, coefficients, HEIGHT * 2));
+    sat_example_must(sat_vdp2_rotation_write_coefficients(COEFFICIENTS, coefficients, STAGE_HEIGHT));
     sat_example_must(sat_vdp2_layer_configure(&hall));
+    hall.layer = SAT_VDP2_NBG1;
+    hall.pattern_name_words = 1;
+    hall.char_base_address = PANORAMA_CHARS;
+    hall.palette = PANORAMA_PALETTE / 16;
+    hall.priority = 4;
+    hall.vertical_cell_scroll = 1;
+    hall.vertical_cell_scroll_address = RAIL_SCROLL;
+    for (int i = 0; i < 4; ++i) hall.plane_address[i] = NEAR_NAMES + (i & 1) * 0x4000u;
+    rail_layer = hall;
+    sat_example_must(sat_vdp2_layer_configure(&rail_layer));
     sat_example_must(sat_vdp2_sprite_set_priority(6));
 }
 
@@ -655,7 +714,7 @@ static void move_up(const void* field, void* to, uint32_t bytes) {
     *from = out;
 }
 
-/* Both fighters, once: Work RAM keeps them through a change of mode. */
+/* Both fighters load into Work RAM at boot. */
 static void load_fighters(void) {
     static sat_cd_device_t device;
     static const sat_load_item_t files[2] = {{"P1.BIN", P1_BYTES, 0, 0, store[0]},
@@ -668,33 +727,20 @@ static void load_fighters(void) {
         const uint32_t vertices = who->header->vertices, faces = who->header->faces;
         sat_example_must(vertices <= MAX_VERTICES && faces <= MAX_FACES ? SAT_OK : SAT_ERR_CAPACITY);
         move_up(&who->vertices, hot[side].vertices, vertices * sizeof(sat_vec3_t));
-        move_up(&who->fine_vertices, hot[side].fine_vertices, vertices * sizeof(sat_vec3_t));
         move_up(&who->normals, hot[side].normals, vertices * 6u);
         move_up(&who->bones, hot[side].bones, vertices);
         move_up(&who->behind, hot[side].behind, vertices);
-        move_up(&who->fine_behind, hot[side].fine_behind, vertices);
         move_up(&who->indices, hot[side].indices, faces * 8u);
         move_up(&who->two_sided, hot[side].two_sided, faces);
     }
 }
 
-/* Everything lives in video memory: a new mode starts over. */
-static void start(sat_hud_t* hud, sat_ascii_font_t* font) {
-    static int running;
-    const sat_video_config_t video = {modes[mode].width, modes[mode].height, SAT_VIDEO_AUTO, 0};
-    if (running) sat_example_must(sat_shutdown());
-    running = 1;
+static void start(void) {
+    const sat_video_config_t video = {SCREEN_WIDTH, SCREEN_HEIGHT, SAT_VIDEO_AUTO, 0};
     sat_example_must(sat_init(&video));
-    static int loaded;
-    if (!loaded) load_fighters();
-    loaded = 1;
-    if (hires()) {
-        sat_example_must(sat_ascii_font_init_scaled_indexed8(font, SAT_COLOR_WHITE, SAT_COLOR_BLACK, 0, 2));
-        sat_example_must(sat_hud_init(hud, font, 0, 16));
-    } else {
-        sat_example_must(sat_hud_init_default(hud, font));
-    }
+    load_fighters();
     setup_fighters();
+    setup_hud(hires_code, HIRES_BANK);
     setup_stage();
     /* Without a Slave the loop runs whole on the Master. */
     const sat_parallel_config_t parallel = {SAT_PARALLEL_AUTO, 0, 0, 0, 60000};
@@ -702,10 +748,6 @@ static void start(sat_hud_t* hud, sat_ascii_font_t* font) {
     /* The next frame is built while the VDP1 draws this one; each picture and
      * its VDP2 camera appear together, two fields or more apart. 704 x 448 is
      * interlaced: the library shows both fields of every list by itself. */
-    if (!hires()) {
-        sat_example_must(sat_vdp1_set_frame_mode(SAT_VDP1_FRAME_ON_SUBMIT));
-        sat_example_must(sat_vdp1_set_min_swap_fields(2));
-    }
     sat_example_must(sat_vdp1_set_swap_commits_vdp2(1));
 }
 
@@ -721,40 +763,22 @@ static int start_music(void) {
 }
 
 int main(void) {
-    static sat_ascii_font_t font;
-    static sat_hud_t hud;
+    static match_t match;
     static fighter_t fighters[2];
 
-    fighters[1].who = 1;
-    /* The camera starts turned to the throne stairs, so left is +x. */
-    fighters[0].x = METRES(95);
-    fighters[1].x = -METRES(95);
-    start(&hud, &font);
+    start();
+    const unsigned hz = sat_video_refresh_hz();
+    start_round(fighters, &match, hz);
     const int music = start_music();
     if (music) sat_cdda_set_level(SAT_CDDA_LEVEL_MAX);
 
-    unsigned settle = 0;
-    uint32_t previous = sat_field_count(), since = previous, frames = 0, rate = 0;
+    uint32_t previous = sat_field_count();
     for (;;) {
         sat_pad_state_t first = {0}, second = {0};
-        sat_example_must(sat_pad_poll_port(0, &first));
-        sat_example_must(sat_pad_poll_port(1, &second));
-
-        if (settle) {                           /* sat_init forgets which buttons were down */
-            first.pressed = second.pressed = 0;
-            --settle;
-        }
-        if (first.pressed & SAT_PAD_X) {
-            mode ^= 1u;
-            start(&hud, &font);
-            /* start() shut the runtime down, SCSP included; the CD block is
-             * still playing, so only the sound has to come back. */
-            if (music && sat_audio_init() == SAT_OK) sat_cdda_set_level(SAT_CDDA_LEVEL_MAX);
-            previous = since = sat_field_count();
-            frames = 0;
-            settle = 2;
-            continue;
-        }
+        /* One INTBACK keeps a sidestep on port 1 from also steering port 2. */
+        sat_example_must(sat_input_poll());
+        sat_example_must(sat_pad_tap_state(0, 0, &first));
+        sat_example_must(sat_pad_tap_state(1, 0, &second));
 
         const uint32_t field = sat_field_count();
         uint32_t elapsed = field - previous;
@@ -762,19 +786,11 @@ int main(void) {
         if (elapsed > 4u) elapsed = 4u;
         uint16_t pressed0 = first.pressed, pressed1 = second.pressed;
         for (uint32_t i = 0; i < elapsed; ++i) {
-            (void)simulate(fighters, &first, &second, pressed0, pressed1);
+            simulate(fighters, &match, hz, &first, &second, pressed0, pressed1);
             pressed0 = pressed1 = 0;            /* a press acts once */
         }
         move_camera(fighters, elapsed);
 
-        ++frames;
-        if (field - since >= 60) {
-            rate = (frames * sat_video_refresh_hz() + (field - since) / 2) / (field - since);
-            since = field;
-            frames = 0;
-        }
-
-        pose_buffer ^= 1u;
         sat_example_must(sat_parallel_cache_sync_range(&view, sizeof view));
         sat_example_must(sat_parallel_for(0, 2, 1, transform_range, fighters,
                                           &posed, sizeof posed));
@@ -782,9 +798,7 @@ int main(void) {
         draw_shadow(0);
         draw_shadow(1);
         draw_fighters();
-        sat_example_must(sat_hud_value(&hud, "FPS", rate, modes[mode].width / 40, modes[mode].height / 37));
-        sat_example_must(sat_hud_text_centered(&hud, "made using celsowm/libsaturn",
-                                               modes[mode].width / 2, modes[mode].height * 212 / 224));
+        draw_hud(&match, hz);
         publish_backdrop();
         sat_example_must(sat_end_frame());
     }

@@ -71,6 +71,8 @@ static unsigned char *load(const char *path, size_t *size)
 static float matrices[VF3_NATIVE_ATTACHMENT_COUNT][16], scene[16];
 
 static const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+static const float mirrored[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1};
+enum { LEFT_WRIST_ROW = 9 };
 
 static const PolModel *slot_model(const vf3_fighter_view *view, uint32_t slot)
 {
@@ -314,11 +316,20 @@ int main(int argc, char **argv)
         memcpy(matrices[row], identity, sizeof matrices[row]);
     if (who->order_matrices) {
         snprintf(path, sizeof path, "%s/extract/analysis/%s", root, who->order_matrices);
-        unsigned char *data = load(path, &n);
-        if (n != sizeof matrices) { fprintf(stderr, "matrix size %zu\n", n); return 1; }
-        memcpy(matrices, data, n);
-        snprintf(path, sizeof path, "%s/extract/analysis/%s", root, who->order_scene);
-        memcpy(scene, load(path, &n), sizeof scene);
+        FILE *order = fopen(path, "rb");
+        if (order) {
+            if (fread(matrices, sizeof matrices, 1, order) != 1) return 1;
+            fclose(order);
+            snprintf(path, sizeof path, "%s/extract/analysis/%s", root, who->order_scene);
+            unsigned char *data = load(path, &n);
+            if (n != sizeof scene) return 1;
+            memcpy(scene, data, n);
+            free(data);
+        } else {
+            /* The optional capture sorts the queue. emit() writes bone-local
+             * vertices, so the identity pose is sufficient for extraction. */
+            fprintf(stderr, "Using identity pose for mesh order (missing %s)\n", path);
+        }
     }
 #define DATA(name, ext) (snprintf(path, sizeof path, "%s/extract/gamedata/%s.%s", root, name, ext), path)
     unsigned char *rob = load(DATA(who->body, "POL"), &rob_n);
@@ -370,8 +381,12 @@ int main(int argc, char **argv)
     if (vf3_fighter_view_queue_face(draws, &count, MESH_CAPACITY, &face, matrices, scene) != 0) return 8;
     for (size_t i = 0; i < count; ++i) {
         const unsigned package = draws[i].view == &face;
+        /* Both wrists are given one closed hand: the left arm's (row 9) is its
+         * mirror image, or the fighter has two hands of one side. */
+        const int mirror = draws[i].attachment_index == LEFT_WRIST_ROW &&
+                           !draws[i].view->scene.meshes[draws[i].mesh_index].linked;
         emit(out, draws[i].view, package, package * 1000u, draws[i].mesh_index, draws[i].attachment_index,
-             identity, who->seams);
+             mirror ? mirrored : identity, who->seams);
     }
     /* The eyeballs are a model of their own, set in two sockets of the head. */
     const PolModel *eye = slot_model(&face, EYE_SLOT);

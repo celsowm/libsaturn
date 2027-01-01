@@ -3,12 +3,11 @@
 
     python examples/vf3_fight/prepare_music.py DECOMP_DIR
 
-DECOMP_DIR holds the decomp's src/ and extract/gamedata/. The result is
-generated/lion.wav (Sega material: it stays out of git), which the build puts on
-the disc as CD audio. Needs a host gcc (GCC or CC in the environment).
-
-The decomp needs its sample lookup to treat the table's first word as the last
-index (src/media/dtpk.c); older copies silence 42% of this theme's notes.
+DECOMP_DIR holds the decomp's tools/vf3music.c, src/ and extract/gamedata/. The
+decomp reads which track the stage plays from the game itself (it is not the
+bank named after the fighter). The result is generated/lion.wav (Sega material:
+it stays out of git), which the build puts on the disc as CD audio. Needs a host
+gcc (GCC or CC in the environment).
 """
 import os
 import shutil
@@ -18,7 +17,10 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BANK, LOOPS = "BGM_LEON.BIN", 3
+FIGHTER, LOOPS = "lion", 3
+SOURCES = ["tools/vf3music.c", "src/media/stage_music.c", "src/media/dtpk.c",
+           "src/media/dtpk_player.c", "src/media/aica_adpcm.c", "src/sys/aica_mixer.c",
+           "src/sys/aica_model.c", "src/native/arcade.c"]
 
 
 def main() -> int:
@@ -26,23 +28,22 @@ def main() -> int:
         print(__doc__)
         return 2
     decomp = Path(sys.argv[1])
-    media, system = decomp / "src" / "media", decomp / "src" / "sys"
+    if not (decomp / SOURCES[0]).is_file():
+        raise SystemExit(f"{decomp} has no {SOURCES[0]}: update the decomp")
     compiler = os.environ.get("CC") or os.environ.get("GCC") or shutil.which("gcc")
     if not compiler:
         raise SystemExit("no host C compiler: set CC")
     out = HERE / "generated"
     out.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
-        tool = Path(work) / "render_music.exe"
+        tool = Path(work) / "vf3music.exe"
         env = dict(os.environ)
         env["PATH"] = str(Path(compiler).resolve().parent) + os.pathsep + env.get("PATH", "")
         subprocess.run(
-            [compiler, "-O2", "-I", str(media), "-I", str(decomp / "src"),
-             str(HERE / "host" / "render_music.c"), str(media / "dtpk.c"),
-             str(media / "dtpk_player.c"), str(media / "aica_adpcm.c"),
-             str(system / "aica_mixer.c"), str(system / "aica_model.c"), "-lm", "-o", str(tool)],
+            [compiler, "-O2", "-I", str(decomp / "src"), "-I", str(decomp / "src" / "media"),
+             *(str(decomp / source) for source in SOURCES), "-lm", "-o", str(tool)],
             check=True, env=env)
-        subprocess.run([str(tool), str(decomp / "extract" / "gamedata" / BANK),
+        subprocess.run([str(tool), str(decomp / "extract" / "gamedata"), FIGHTER,
                         str(out / "lion.wav"), str(LOOPS)], check=True, env=env)
     return 0
 
