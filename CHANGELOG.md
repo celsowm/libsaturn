@@ -11,6 +11,8 @@ The version is defined once, in the `VERSION` file.
 
 ### Changed
 
+- C callers of `memcpy` and `memset` from `<string.h>` now get the compiler's
+  builtins: copies of a few known bytes become moves instead of calls.
 - Binary-angle sine and cosine now inline in `saturn/math_trig.h`.
   Rebuild callers to use the shared 2 KiB table with precomputed differences.
   Interpolation retains the previous Q16.16 results.

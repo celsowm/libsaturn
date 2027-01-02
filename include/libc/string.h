@@ -33,6 +33,13 @@ size_t strlcpy(char *dest, const char *src, size_t size);
 size_t strlcat(char *dest, const char *src, size_t size);
 
 #ifndef __cplusplus
+/* -ffreestanding stops the compiler from knowing these by name, which turns
+ * a copy of four bytes into a call. Calls by name go through the builtins:
+ * small known sizes become moves, the rest still calls the functions. */
+#ifndef LIBSATURN_LIBC_IMPLEMENTATION
+#define memcpy(dest, src, n) __builtin_memcpy(dest, src, n)
+#define memset(dest, c, n) __builtin_memset(dest, c, n)
+#endif
 void *memchr(const void *s, int c, size_t n);
 char *strchr(const char *s, int c);
 char *strrchr(const char *s, int c);

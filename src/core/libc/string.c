@@ -4,6 +4,7 @@
 #pragma GCC optimize ("no-tree-loop-distribute-patterns")
 #endif
 
+#define LIBSATURN_LIBC_IMPLEMENTATION /* plain names: this file defines them */
 #include <string.h>
 #include <stdint.h>
 #include "src/core/memory/bytes.h"
