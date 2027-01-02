@@ -99,6 +99,23 @@ extern "C" void* sat_ram_cart_alloc(size_t size, size_t align) {
     return nullptr;
 }
 
+extern "C" void* sat_ram_cart_alloc_spanning(size_t size, size_t align) {
+    if (void* ptr = sat_ram_cart_alloc(size, align)) return ptr;
+    if (g_type != SAT_RAM_CART_4MB || size == 0u ||
+        !saturn::core::ram_cart_logic::valid_alignment(align)) return nullptr;
+    sat_arena_t& low = g_banks[0];
+    sat_arena_t& high = g_banks[1];
+    if (high.offset != 0u ||
+        (uintptr_t)low.memory + low.capacity != (uintptr_t)high.memory) return nullptr;
+    const size_t tail = saturn::core::ram_cart_logic::available_after_alignment(
+        low.memory, low.offset, low.capacity, align);
+    /* With no tail left the region would lie in bank 1, which was just tried. */
+    if (tail == 0u || size <= tail || size - tail > high.capacity) return nullptr;
+    void* ptr = sat_arena_alloc(&low, tail, align);
+    if (ptr != nullptr) high.offset = size - tail;
+    return ptr;
+}
+
 extern "C" sat_result_t sat_ram_cart_buffer_alloc(
     uint32_t size, size_t align, sat_ram_cart_buffer_t* out_buffer) {
     if (out_buffer == nullptr || size == 0u ||

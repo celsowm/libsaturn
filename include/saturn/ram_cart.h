@@ -37,6 +37,14 @@ sat_result_t sat_ram_cart_info(sat_ram_cart_info_t* out_info);
 /* Single-bank allocation: never silently spans the physical bank gap. */
 void* sat_ram_cart_alloc(size_t size, size_t align);
 
+/* One plain pointer to more than a bank. The two banks of the 4 MiB cart
+ * follow each other in the address space, so a region can run from the free
+ * end of the first into the second while the second is still empty: make this
+ * allocation before the ones that reach bank 1. Tries a single bank first.
+ * NULL when it does not fit, and always past one bank on the 1 MiB cart,
+ * whose banks are apart. */
+void* sat_ram_cart_alloc_spanning(size_t size, size_t align);
+
 /* Transactional allocation of a logical buffer across up to two banks. */
 sat_result_t sat_ram_cart_buffer_alloc(
     uint32_t size, size_t align, sat_ram_cart_buffer_t* out_buffer);

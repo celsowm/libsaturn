@@ -28,6 +28,7 @@ int main() {
     assert(sat_ram_cart_alloc(512u * 1024u, 4u) == dram[1]);
     assert(sat_ram_cart_alloc(1u, 4u) == nullptr);
     sat_ram_cart_reset();
+    assert(sat_ram_cart_alloc_spanning(513u * 1024u, 4u) == nullptr);
     sat_ram_cart_buffer_t whole{};
     assert(sat_ram_cart_buffer_alloc(1024u * 1024u, 4u, &whole) == SAT_OK);
     assert(whole.bank_bytes[0] == 512u * 1024u &&

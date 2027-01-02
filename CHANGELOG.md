@@ -39,6 +39,8 @@ The version is defined once, in the `VERSION` file.
 
 ### Added
 
+- `sat_ram_cart_alloc_spanning` gives one plain pointer to a region that
+  runs across both banks of the 4 MiB RAM cartridge.
 - Split screen: `sat_scene_begin_view` draws a 3D scene in a part of the
   screen, projected around its middle and clipped to it. One `sat_scene_t`
   serves several views in a frame. `sat_vdp1_view_begin` and

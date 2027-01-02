@@ -18,7 +18,8 @@ Some reproductions misprint A-Bus addresses as 0x25FE0080 (a DSP port).
   0x23301FF0 to `0x25FE00B0` (CS0/CS1 only), 0x13 to `0x25FE00B8`
   (refresh). Never alter CS2/reserved.
 - P2 uncached bank bases: `0x22400000` and `0x22600000`. Each is
-  512 KiB (1 MiB cart) or 2 MiB (4 MiB cart); no contiguous 4 MiB pointer.
+  512 KiB (1 MiB cart) or 2 MiB (4 MiB cart). The 4 MiB cart's banks follow
+  each other; those of the 1 MiB cart do not.
   1 MiB cart banks are mirrored in the otherwise wider address windows.
 - Only data, never code. SCU DMA can **read** cart memory but cannot
   **write** to it. SH-2 DMA may write; this module uses CPU copies.
@@ -41,7 +42,10 @@ if (sat_ram_cart_init() == SAT_OK &&
 ```
 
 `sat_ram_cart_alloc` returns a contiguous region inside **one** physical
-bank only (max 2 MiB on 4 MiB cart). `sat_ram_cart_buffer_alloc` is
+bank only (max 2 MiB on 4 MiB cart). `sat_ram_cart_alloc_spanning` also runs
+from the free end of bank 0 into an empty bank 1 on the 4 MiB cart, for data
+larger than a bank that needs one plain pointer; call it before anything
+else reaches bank 1. `sat_ram_cart_buffer_alloc` is
 transactional and produces at most two slices for logical offset-based
 reads/writes. There is no heap or individual free. `sat_ram_cart_init` is
 idempotent and does not zero physical RAM. `sat_ram_cart_reset()`

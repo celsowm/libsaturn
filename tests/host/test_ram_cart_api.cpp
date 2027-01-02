@@ -61,6 +61,26 @@ int main() {
     assert(big.bank_bytes[0] == 2u * 1024u * 1024u &&
            big.bank_bytes[1] == 2u * 1024u * 1024u);
     assert(sat_ram_cart_buffer_write_at(&big, big.size, nullptr, 0u) == SAT_OK);
+    /* One pointer across both banks. */
+    constexpr uint32_t kBank = 2u * 1024u * 1024u;
+    sat_ram_cart_reset();
+    assert(sat_ram_cart_alloc(64u, 32u) == dram[0]);
+    assert(sat_ram_cart_alloc_spanning(kSize, 3u) == nullptr);
+    assert(sat_ram_cart_alloc_spanning(0u, 4u) == nullptr);
+    assert(sat_ram_cart_alloc_spanning(2u * kBank, 32u) == nullptr);
+    assert(sat_ram_cart_info(&info) == SAT_OK && info.free_bytes == 2u * kBank - 64u);
+    assert(sat_ram_cart_alloc_spanning(kSize, 32u) == dram[0] + 64u);
+    assert(sat_ram_cart_info(&info) == SAT_OK &&
+           info.free_bytes == 2u * kBank - 64u - kSize);
+    assert(sat_ram_cart_alloc(16u, 4u) == dram[0] + 64u + kSize);
+    sat_ram_cart_reset();
+    assert(sat_ram_cart_alloc_spanning(2u * kBank, 32u) == dram[0]);
+    assert(sat_ram_cart_alloc(1u, 1u) == nullptr);
+    /* What fits a bank stays in one, and a used bank 1 is never run into. */
+    sat_ram_cart_reset();
+    assert(sat_ram_cart_alloc(kBank - 32u, 4u) == dram[0]);
+    assert(sat_ram_cart_alloc_spanning(64u, 4u) == dram[1]);
+    assert(sat_ram_cart_alloc_spanning(kBank, 4u) == nullptr);
     std::puts("RAM cart 4MB API: OK");
     return 0;
 }
